@@ -352,3 +352,38 @@ test("firstSentence avoids mid-word truncation and handles bulleted lists cleanl
   assert.ok(out.length <= 121);
   assert.ok(out.endsWith("word."), "trims on a word boundary: " + out);
 });
+
+test("old stack trace never hijacks unrelated articles, plain text, or casual chats", () => {
+  const now = Date.now();
+  const crash = { id: "c1", time: now - 120000, app: "Code", title: "cart.py", type: "STACK_TRACE", text: TRACE, facts: { error: "KeyError", file: "cart.py" } };
+  const article = route(
+    Array(18).fill("Photosynthesis converts sunlight into chemical energy inside plant chloroplasts.").join(" "),
+    "chrome",
+    [crash],
+    "Wikipedia - Photosynthesis",
+    now,
+  );
+  assert.equal(article.type, "ARTICLE");
+  assert.notEqual(article.chips[0].id, "stitch");
+  assert.equal(article.link, null);
+
+  const plain = route("Buy milk, eggs, and coffee beans on the way home.", "notepad", [crash], "notes.txt", now);
+  assert.equal(plain.type, "TEXT");
+  assert.notEqual(plain.chips[0].id, "stitch");
+  assert.equal(plain.link, null);
+
+  const casualChat = route("Maya 10:42 AM\nHey! Wanna grab biryani after the demo?\nReply", "whatsapp", [crash], "WhatsApp", now);
+  assert.equal(casualChat.type, "MESSAGE");
+  assert.notEqual(casualChat.chips[0].id, "stitch");
+  assert.equal(casualChat.link, null);
+
+  const instantCompose = route("Hi team,\nReply", "chrome", [{ ...crash, time: now - 15000 }], "Inbox - Gmail", now);
+  assert.equal(instantCompose.type, "MESSAGE");
+  assert.equal(instantCompose.chips[0].id, "stitch");
+});
+
+test("default model is llama3.2:3b across store and llm service", () => {
+  const { DEFAULTS } = require("../src/main/store");
+  assert.equal(DEFAULTS.model, "llama3.2:3b");
+  assert.equal(llm.model, "llama3.2:3b");
+});

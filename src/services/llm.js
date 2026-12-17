@@ -27,7 +27,7 @@ const TASKS = {
   short:
     "Write ONE natural, ready-to-send reply under 15 words to the latest incoming message, matching the thread's exact casual or formal tone. Output ONLY the message text.",
   stitch:
-    "Write ONE natural message to send in the current chat/email explaining the root cause and fix of the earlier error shown above. Match the thread's tone (casual on WhatsApp/Slack/Discord, crisp on email). Plain text, no headings. Output ONLY the message text.",
+    "Write ONE short, natural message (2-3 sentences max) for the current chat/email stating the root cause and fix of the earlier error shown above. Match the thread's tone. Plain text, no headings or bullet lists. Output ONLY the message text.",
   reschedule:
     "Write ONE short, polite, natural reply proposing a different time for the meeting mentioned, matching the thread's tone. Leave the new time as [time] only if unknown. Output ONLY the reply text.",
   tasks:
@@ -86,11 +86,12 @@ function clean(text) {
   return String(text || "")
     .replace(/^\s*(?:sure|of course|certainly|absolutely|okay|ok)[,!.\s]*/i, "")
     .replace(/^\s*(?:here(?:'s| is| are)[^:\n]{0,60}:|(?:suggested |draft |casual |formal )?(?:reply|message|response|draft|translation|rewrite)\s*:)\s*/i, "")
+    .replace(/^\s*based on (?:the )?(?:captured? (?:screen|text)|screenshot|context)[,:]?\s*/i, "")
     .replace(/^\s*["“]([\s\S]*)["”]\s*$/, "$1")
     .trim();
 }
 
-let model = process.env.LUCIA_MODEL || "llama3.1:8b";
+let model = process.env.LUCIA_MODEL || "llama3.2:3b";
 function setModel(name) {
   if (name) model = name;
 }
@@ -119,14 +120,19 @@ async function warm() {
 async function run(task, text, { signal, onToken, language, question, json = false, extra = "", app = "", title = "" } = {}) {
   if (!TASKS[task]) throw Error("Unknown task " + task);
   const instruction = TASKS[task].replace("{language}", language || "English");
-  const temperature = STRICT_TASKS.has(task) ? 0.15 : CREATIVE_TASKS.has(task) ? 0.45 : 0.25;
+  const temperature = STRICT_TASKS.has(task) ? 0.15 : CREATIVE_TASKS.has(task) ? 0.4 : 0.22;
+  const maxTokens =
+    task === "columns" || task === "issue" ? 700
+    : task === "short" ? 80
+    : ["reply", "stitch", "reschedule", "explain", "grounded"].includes(task) ? 180
+    : 280;
   const where = [app, title].filter(Boolean).join(" — ");
   const body = {
     model,
     stream: !json,
     keep_alive: "30m",
     format: json ? "json" : undefined,
-    options: { temperature, repeat_penalty: 1.1, num_ctx: 6144, num_predict: task === "columns" || task === "issue" ? 900 : 380 },
+    options: { temperature, repeat_penalty: 1.12, num_ctx: 4096, num_predict: maxTokens },
     messages: [
       { role: "system", content: SYSTEM },
       {
@@ -134,7 +140,7 @@ async function run(task, text, { signal, onToken, language, question, json = fal
         content:
           (extra ? extra + "\n\n" : "") +
           (where ? "Active window: " + where + "\n" : "") +
-          "<capture>\n" + String(text).slice(0, 12000) + "\n</capture>\n\n" +
+          "<capture>\n" + String(text).slice(0, 6000) + "\n</capture>\n\n" +
           (question ? "User question: " + question + "\n\n" : "") +
           "Task: " + instruction,
       },

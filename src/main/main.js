@@ -117,6 +117,7 @@ const ui = {
     if (!keepState) {
       agent?.controller.abort();
       voice?.send({ op: "stop" });
+      if (!voice?.ready) worker?.run("speak", { text: "" }).catch(() => {});
       if (agent?.listening) {
         agent.listening = null;
         ears?.send({ op: "cancel" });
@@ -131,12 +132,17 @@ const ui = {
   async snip(target) {
     if (snipWin && !snipWin.isDestroyed()) snipWin.close();
     const bounds = screen.screenToDipRect(null, { x: target.x, y: target.y, width: target.width, height: target.height });
-    snipWin = makeWindow("snip", bounds, { focusable: true });
-    snipWin.once("ready-to-show", () => {
-      snipWin.show();
-      snipWin.focus();
+    const win = makeWindow("snip", bounds, { focusable: true });
+    snipWin = win;
+    win.once("ready-to-show", () => {
+      if (!win.isDestroyed()) {
+        win.show();
+        win.focus();
+      }
     });
-    snipWin.on("closed", () => (snipWin = null));
+    win.on("closed", () => {
+      if (snipWin === win) snipWin = null;
+    });
   },
   pin(text, title, id) {
     const point = screen.getCursorScreenPoint();
@@ -331,7 +337,8 @@ async function start() {
   tray.setToolTip("Lucia · tap Ctrl + Shift");
   const menu = () =>
     Menu.buildFromTemplate([
-      { label: "Show Lucia", click: () => agent.showCapture() },
+      { label: "Show Lucia   Ctrl+Shift+L", click: () => agent.showCapture() },
+      { label: "Capture active window   Ctrl+Alt+L", click: () => agent.captureActive() },
       { label: "Search captures   Ctrl+Shift+Space", click: () => agent.act("history") },
       { label: "Session graph", click: () => agent.act("graph") },
       { label: "Activity & undo", click: () => agent.act("activity") },
@@ -343,13 +350,14 @@ async function start() {
   tray.setContextMenu(menu());
   tray.on("click", () => agent.showCapture());
   globalShortcut.register("Control+Shift+Space", () => agent.act("history"));
+  globalShortcut.register("Control+Shift+L", () => agent.showCapture());
+  globalShortcut.register("Control+Alt+L", () => agent.captureActive());
   await ready;
   if (!TEST) {
     agent.showCapture();
     (voice ? voice.whenReady(5000) : Promise.resolve(false)).then(() => {
       if (!agent.current) agent.say("Hi, I'm Lucía. Tap Control Shift whenever you need me.");
     });
-    setTimeout(() => { if (!agent.current && shown) ui.hide({ keepState: true }); }, 6500);
   }
 }
 

@@ -10,4 +10,5 @@ if not exist "node_modules\electron\dist\electron.exe" (
 if not exist ".venv\Scripts\python.exe" (
   echo Lucia's voice is not set up yet. Run setup.ps1 for her own voice and free speech commands.
 )
+set ELECTRON_RUN_AS_NODE=
 start "" "node_modules\electron\dist\electron.exe" .

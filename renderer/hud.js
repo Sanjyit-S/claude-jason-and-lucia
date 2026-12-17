@@ -526,7 +526,7 @@ function drawSettings(v) {
   const paused = check(cap, "Pause capture", s.paused);
 
   const brain = group(prefs, "Local reasoning");
-  const model = input(brain, "Ollama model", "model", s.model || "llama3.1:8b", "text", true);
+  const model = input(brain, "Ollama model", "model", s.model || "llama3.2:3b", "text", true);
   const health = el(brain, "div", "Checking local engines…", "note wide");
   send({ type: "status" }).then((st) => {
     if (!st) return;
@@ -583,7 +583,7 @@ function drawSettings(v) {
         holdMs: +hold.value,
         block: block.value.split(",").map((x) => x.trim()).filter(Boolean),
         paused: paused.checked,
-        model: model.value.trim() || "llama3.1:8b",
+        model: model.value.trim() || "llama3.2:3b",
         profile: Object.fromEntries(Object.entries(prof).map(([k, n]) => [k, n.value.trim()])),
         composioKey: key.value.trim(),
         composioUser: user.value.trim(),

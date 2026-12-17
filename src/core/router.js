@@ -189,22 +189,29 @@ function stitch(type, app, text, previous, now = Date.now(), title = "") {
     recentOther.push(p);
     if (recentOther.length >= 5) break;
   }
-  const within10m = recentOther.filter((p) => now - p.time < 10 * 60000);
-  if (["MESSAGE", "TEXT", "ARTICLE"].includes(type)) {
-    const trace = within10m.find((p) => p.type === "STACK_TRACE");
+  const within5m = recentOther.filter((p) => now - p.time < 5 * 60000);
+  if (type === "MESSAGE") {
+    const trace = within5m.find((p) => p.type === "STACK_TRACE");
     if (trace) {
-      const error = trace.facts?.error || "error";
-      return {
-        id: trace.id,
-        error,
-        banner: `Drafting a message about that ${error}? Insert root cause & fix`,
-        from: trace.app,
-        minutes: Math.max(0, Math.round((now - trace.time) / 60000)),
-      };
+      const ageMs = now - trace.time;
+      const traceError = trace.facts?.error || "";
+      const traceFile = trace.facts?.file || "";
+      const mentionsIssue = /\b(error|fail(?:ed|ing|ure)?|crash(?:ed|ing)?|bug|broken|issue|fix|debug|exception|traceback|stack|down|not working|what(?:'s| is) (?:going on|wrong|happening)|any idea|update|help)\b/i.test(text);
+      const mentionsTrace = (traceError && text.toLowerCase().includes(traceError.toLowerCase())) || (traceFile && text.toLowerCase().includes(traceFile.toLowerCase()));
+      if (mentionsIssue || mentionsTrace || ageMs < 45000) {
+        const error = traceError || "error";
+        return {
+          id: trace.id,
+          error,
+          banner: `Drafting a message about that ${error}? Insert root cause & fix`,
+          from: trace.app,
+          minutes: Math.max(0, Math.round(ageMs / 60000)),
+        };
+      }
     }
   }
   if (type === "MEETING") {
-    const thread = within10m.find((p) => p.type === "MESSAGE");
+    const thread = within5m.find((p) => p.type === "MESSAGE");
     if (thread) return { id: thread.id, banner: `Linked to the ${thread.app} thread you captured`, from: thread.app };
   }
   const mine = new Map();
@@ -245,7 +252,7 @@ function route(text, app = "", previous = [], title = "", now = Date.now()) {
   const started = process.hrtime.bigint();
   const { s, when, fields, rows } = scores(text, app, title);
   let type = Object.entries(s).sort((a, b) => b[1] - a[1])[0][0];
-  if (type === "CODE" && s.STACK_TRACE >= 3) type = "STACK_TRACE";
+  if (type === "CODE" && s.STACK_TRACE >= 4 && s.STACK_TRACE >= s.CODE * 0.6) type = "STACK_TRACE";
   if (type === "STUDY" && s.STUDY < 2) type = "TEXT";
   if (type === "TABLE" && rows < 2) type = s.ARTICLE > 1 ? "ARTICLE" : "TEXT";
   const total = Object.values(s).reduce((a, b) => a + b, 0) || 1;

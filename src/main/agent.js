@@ -70,12 +70,17 @@ class Agent {
   // ------------------------------------------------------------------ gestures
   async onTap(handle) {
     if (this.settings.paused) return;
-    if (this.isOwnWindow(handle)) return this.ui.hide();
+    if (handle && this.isOwnWindow(handle)) return this.ui.hide();
     const now = Date.now();
     const double = now - this.lastTap.time < 450 && this.lastTap.handle === handle;
     this.lastTap = { time: now, handle };
     if (double) return this.snip(handle);
     return this.capture({ handle });
+  }
+
+  async captureActive() {
+    if (this.settings.paused) return this.showCapture();
+    return this.capture({});
   }
 
   async onHold(handle) {
@@ -141,6 +146,10 @@ class Agent {
       return null;
     }
     if (signal.aborted && !quiet) return null;
+    if (data.handle && this.isOwnWindow(data.handle)) {
+      if (!quiet) this.showCapture();
+      return null;
+    }
     if (data.blocked) {
       this.store.log("Privacy shield", data.reason);
       if (!quiet) {
@@ -188,10 +197,10 @@ class Agent {
   }
 
   linkedContext(item) {
-    if (!item?.link?.id) return "";
+    if (!item?.link?.id || item.link.error) return "";
     const earlier = this.store.items.find((i) => i.id === item.link.id);
     if (!earlier || earlier.id === item.id) return "";
-    return `Related earlier capture from ${earlier.app}${earlier.title ? " (" + earlier.title + ")" : ""} (${earlier.label || earlier.type}):\n${String(earlier.text || "").slice(0, 1400)}`;
+    return `Optional background from an earlier ${earlier.app}${earlier.title ? " (" + earlier.title + ")" : ""} capture:\n${String(earlier.text || "").slice(0, 700)}`;
   }
 
   recentContext(item, { maxItems = 5, maxChars = 2600 } = {}) {
@@ -454,7 +463,7 @@ class Agent {
           const earlier = this.store.items.find((i) => i.id === item.link?.id);
           const local = earlier?.type === "STACK_TRACE" ? diagnosis(earlier.facts || {}, earlier.text || "") : null;
           const diagNote = local ? `\nDetected diagnosis: ${local.summary}${local.code ? "\nSuggested fix:\n" + local.code.code : local.terminal ? "\nSuggested fix: " + local.terminal.command : ""}` : "";
-          const context = earlier ? `Earlier error captured in ${earlier.app}${earlier.title ? " (" + earlier.title + ")" : ""}:${diagNote}\n${earlier.text.slice(-3000)}\n\nCurrent thread:` : "";
+          const context = earlier ? `Earlier error captured in ${earlier.app}${earlier.title ? " (" + earlier.title + ")" : ""}:${diagNote}\n${earlier.text.slice(-1200)}\n\nCurrent thread:` : "";
           const out = await this.think("stitch", text, { extra: context }).catch((e) => {
             if (!e.offline || !local) throw e;
             const fixLine = local.terminal ? `Fix: \`${local.terminal.command}\`` : local.code ? `Fix:\n\`\`\`\n${local.code.code}\n\`\`\`` : "";
@@ -510,7 +519,7 @@ class Agent {
             return await this.output(action, await this.think(action, base, { language: options.language || "Telugu", title }), { title });
           }
           if (!llm.TASKS[action]) throw Error("Unknown action.");
-          const extra = ["reply", "short", "review", "explain"].includes(action) ? this.linkedContext(item) : "";
+          const extra = ["review", "explain"].includes(action) ? this.linkedContext(item) : "";
           return await this.output(action, await this.think(action, text, { extra }));
         }
       }

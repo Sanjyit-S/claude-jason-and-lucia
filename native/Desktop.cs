@@ -118,6 +118,7 @@ public static class Desktop {
     static readonly KeyObserver observer = OnKey;
     static readonly BlockingCollection<string> events = new BlockingCollection<string>();
     static readonly Stopwatch held = new Stopwatch();
+    static readonly Stopwatch lastKey = Stopwatch.StartNew();
     static bool armed, cancelled, listening;
     static int modifiers;
     static IntPtr gestureWindow;
@@ -139,14 +140,31 @@ public static class Desktop {
         }
     }
 
+    static int SyncModifiers(int vk, bool down) {
+        int m = 0;
+        if (Down(162)) m |= 1;
+        if (Down(163)) m |= 2;
+        if (Down(160)) m |= 4;
+        if (Down(161)) m |= 8;
+        int mask = Modifier(vk);
+        if (mask != 0) {
+            if (down) m |= mask; else m &= ~mask;
+        }
+        return m;
+    }
+
     static IntPtr OnKey(int code, IntPtr message, IntPtr data) {
         if (code >= 0) {
+            int flags = Marshal.ReadInt32(data, 8);
+            // Ignore synthetic keys (e.g. our own SendInput Ctrl+V in Paste) so they never confuse gestures.
+            if ((flags & 0x10) != 0) return CallNextHookEx(IntPtr.Zero, code, message, data);
             int vk = Marshal.ReadInt32(data);
             int mask = Modifier(vk);
             int msg = message.ToInt32();
             bool down = msg == 0x100 || msg == 0x104;
-            if (down) modifiers |= mask; else modifiers &= ~mask;
-            // Any other key while modifiers are held (Ctrl+Shift+T, Ctrl+Shift+Space…) cancels the gesture.
+            lastKey.Restart();
+            modifiers = SyncModifiers(vk, down);
+            // Any other key while modifiers are held (Ctrl+Shift+T, Ctrl+Shift+L, Ctrl+Shift+Space…) cancels the gesture.
             if (mask == 0 && modifiers != 0 && down) {
                 if (listening) { listening = false; Emit("release"); }
                 cancelled = true;
@@ -180,6 +198,17 @@ public static class Desktop {
             using (var timer = new System.Windows.Forms.Timer()) {
                 timer.Interval = 20;
                 timer.Tick += (sender, args) => {
+                    bool ctrlNow = Down(162) || Down(163);
+                    bool shiftNow = Down(160) || Down(161);
+                    if (!ctrlNow && !shiftNow && lastKey.ElapsedMilliseconds > 250) {
+                        modifiers = 0;
+                        if (armed) {
+                            armed = false;
+                            if (listening) { listening = false; Emit("release"); }
+                        }
+                        cancelled = false;
+                        return;
+                    }
                     if (!armed || cancelled || listening) return;
                     if (Down(1) || Down(2)) { cancelled = true; return; }
                     if (held.ElapsedMilliseconds >= HoldMs) { listening = true; Emit("hold"); }
