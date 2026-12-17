@@ -59,11 +59,20 @@ class Store {
   save(now = false) {
     clearTimeout(this.timer);
     const write = () => {
-      const json = JSON.stringify(this.db);
-      const data = this.crypto.isEncryptionAvailable() ? this.crypto.encryptString(json) : Buffer.from(json);
-      const tmp = this.file + ".tmp";
-      fs.writeFileSync(tmp, data);
-      fs.renameSync(tmp, this.file);
+      try {
+        const json = JSON.stringify(this.db);
+        const data = this.crypto.isEncryptionAvailable() ? this.crypto.encryptString(json) : Buffer.from(json);
+        const tmp = this.file + ".tmp";
+        fs.writeFileSync(tmp, data);
+        try {
+          fs.renameSync(tmp, this.file);
+        } catch {
+          fs.writeFileSync(this.file, data);
+          try { fs.unlinkSync(tmp); } catch {}
+        }
+      } catch (error) {
+        console.error("Memory save failed:", error.message);
+      }
     };
     if (now) write();
     else this.timer = setTimeout(write, 150);

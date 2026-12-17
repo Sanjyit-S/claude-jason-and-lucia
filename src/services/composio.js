@@ -84,7 +84,7 @@ function preview(plan) {
         args: {
           calendar_id: "primary",
           summary: plan.title,
-          start_datetime: plan.start + ":00",
+          start_datetime: plan.start.length === 16 ? plan.start + ":00" : plan.start,
           timezone: zone(),
           event_duration_hour: Math.floor(plan.minutes / 60),
           event_duration_minutes: plan.minutes % 60,

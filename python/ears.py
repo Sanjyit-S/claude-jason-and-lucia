@@ -65,16 +65,21 @@ class Recorder:
         self.quiet = 0.0
         self.started = 0.0
         self.last_level = 0.0
+        self.stopping = False
+        self._lock = threading.Lock()
 
     def start(self, auto):
         self.cancel()
-        self.chunks, self.auto, self.voiced, self.quiet = [], auto, 0.0, 0.0
-        self.started = time.monotonic()
-        self.stream = sd.InputStream(samplerate=RATE, channels=1, dtype="float32", blocksize=1600, callback=self.feed)
-        self.stream.start()
+        with self._lock:
+            self.chunks, self.auto, self.voiced, self.quiet, self.stopping = [], auto, 0.0, 0.0, False
+            self.started = time.monotonic()
+            self.stream = sd.InputStream(samplerate=RATE, channels=1, dtype="float32", blocksize=1600, callback=self.feed)
+            self.stream.start()
         emit("listening", device=DEVICE)
 
     def feed(self, data, frames, _time, _status):
+        if self.stopping:
+            return
         block = data[:, 0].copy()
         self.chunks.append(block)
         level = float(np.sqrt(np.mean(block ** 2)))
@@ -90,16 +95,19 @@ class Recorder:
             emit("level", value=round(min(1.0, level * 9), 3))
         elapsed = now - self.started
         if elapsed > MAX_SECONDS or (self.auto and ((self.voiced > 0.3 and self.quiet > 1.1) or (self.voiced == 0 and elapsed > 6))):
+            self.stopping = True
             threading.Thread(target=self.stop, daemon=True).start()
 
     def close(self):
-        stream, self.stream = self.stream, None
+        with self._lock:
+            stream, self.stream = self.stream, None
+            self.stopping = False
+            chunks = self.chunks
+            self.chunks = []
         if stream:
             stream.stop()
             stream.close()
-        audio = np.concatenate(self.chunks) if self.chunks else np.zeros(0, dtype=np.float32)
-        self.chunks = []
-        return audio
+        return np.concatenate(chunks) if chunks else np.zeros(0, dtype=np.float32)
 
     def stop(self):
         if not self.stream:

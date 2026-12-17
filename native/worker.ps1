@@ -63,6 +63,7 @@ function Read-Image($bitmap, $mode) {
             $result = Wait-WinRT ($script:engine.RecognizeAsync($software)) ([Windows.Media.Ocr.OcrResult])
             $lines = @(foreach ($line in @($result.Lines)) {
                 $words = @($line.Words)
+                if (!$words.Count) { continue }
                 $first = $words[0].BoundingRect
                 $bottom = 0; $right = 0
                 foreach ($w in $words) {
@@ -74,13 +75,19 @@ function Read-Image($bitmap, $mode) {
         }
         if ($gpuTask) {
             $budget = if ($mode -eq 'GPU') { 4000 } else { [Math]::Max(10, 260 - $timer.ElapsedMilliseconds) }
-            if ($gpuTask.Wait([int]$budget)) {
-                $script:gpuPending = $null
-                $answer = $gpuTask.Result | ConvertFrom-Json
-                if ($answer -and @($answer.lines).Count -ge [Math]::Max(1, [int]($lines.Count * 0.6))) {
-                    $lines = @($answer.lines)
-                    $backend = 'GPU OCR'
+            try {
+                if ($gpuTask.Wait([int]$budget)) {
+                    $script:gpuPending = $null
+                    if ($gpuTask.Result) {
+                        $answer = $gpuTask.Result | ConvertFrom-Json
+                        if ($answer -and @($answer.lines).Count -ge [Math]::Max(1, [int]($lines.Count * 0.6))) {
+                            $lines = @($answer.lines)
+                            $backend = 'GPU OCR'
+                        }
+                    }
                 }
+            } catch {
+                $script:gpuPending = $null
             }
         }
         return @{ lines = @($lines); ms = $timer.ElapsedMilliseconds; backend = $backend; width = $bitmap.Width; height = $bitmap.Height }

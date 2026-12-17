@@ -35,6 +35,23 @@ const TASKS = {
   grounded: "Using ONLY the documentation excerpt provided, explain the term in at most two lines. If the excerpt does not cover it, say so.",
 };
 
+function parseJson(raw) {
+  const text = String(raw || "").trim();
+  try {
+    return JSON.parse(text);
+  } catch {
+    const fenced = text.replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "").trim();
+    const start = fenced.indexOf("{");
+    const end = fenced.lastIndexOf("}");
+    if (start >= 0 && end > start) {
+      try {
+        return JSON.parse(fenced.slice(start, end + 1));
+      } catch {}
+    }
+    throw Error("Local model returned invalid structured data. Try again.");
+  }
+}
+
 function clean(text) {
   return String(text || "")
     .replace(/^\s*(?:sure[,!.]?\s*)?(?:here(?:'s| is| are)[^:\n]{0,60}:)\s*/i, "")
@@ -102,7 +119,7 @@ async function run(task, text, { signal, onToken, language, question, json = fal
   let output = "";
   if (json) {
     output = (await res.json()).message?.content || "";
-    return JSON.parse(output);
+    return parseJson(output);
   }
   const decoder = new TextDecoder();
   let buffer = "";

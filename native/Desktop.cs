@@ -176,9 +176,11 @@ public static class Desktop {
         if (bar == null) return root.Current.Name;
         string info = bar.Current.Name;
         foreach (AutomationElement element in bar.FindAll(TreeScope.Descendants, Condition.TrueCondition)) {
-            info += " " + element.Current.Name;
-            object pattern;
-            if (element.TryGetCurrentPattern(ValuePattern.Pattern, out pattern)) info += " " + ((ValuePattern)pattern).Current.Value;
+            try {
+                info += " " + element.Current.Name;
+                object pattern;
+                if (element.TryGetCurrentPattern(ValuePattern.Pattern, out pattern)) info += " " + ((ValuePattern)pattern).Current.Value;
+            } catch { }
         }
         return info;
     }
@@ -214,15 +216,17 @@ public static class Desktop {
             Thread.Sleep(150);
         }
         foreach (AutomationElement field in edits) {
-            var info = field.Current;
-            if (info.IsPassword || info.IsOffscreen || !info.IsEnabled) continue;
-            string name = Clean(info.Name);
-            if (name.Length == 0) name = Clean(info.HelpText);
-            foreach (var pair in Labels) {
-                if (!Regex.IsMatch(name, "^(" + pair.Value + ")$")) continue;
-                if (!fields.ContainsKey(pair.Key)) fields.Add(pair.Key, field);
-                break;
-            }
+            try {
+                var info = field.Current;
+                if (info.IsPassword || info.IsOffscreen || !info.IsEnabled) continue;
+                string name = Clean(info.Name);
+                if (name.Length == 0) name = Clean(info.HelpText);
+                foreach (var pair in Labels) {
+                    if (!Regex.IsMatch(name, "^(" + pair.Value + ")$")) continue;
+                    if (!fields.ContainsKey(pair.Key)) fields.Add(pair.Key, field);
+                    break;
+                }
+            } catch { }
         }
         return fields;
     }
