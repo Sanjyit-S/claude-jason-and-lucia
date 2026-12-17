@@ -165,6 +165,10 @@ function Invoke-Request($request) {
     $target = Get-Target $request
     if ($target.blocked -or $request.op -eq 'target') { return $target }
     $hwnd = [IntPtr]$target.handle
+    if ($request.op -eq 'paste') {
+        [Desktop]::Paste($hwnd)
+        return @{ pasted = $true; app = $target.app }
+    }
     if ($request.op -in 'inspect', 'fill', 'restore') {
         $profile = New-Object 'System.Collections.Generic.Dictionary[string,string]'
         foreach ($field in $request.profile.PSObject.Properties) { if ($field.Value) { $profile.Add($field.Name, [string]$field.Value) } }

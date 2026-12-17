@@ -222,10 +222,29 @@ const views = {
     }
     const row = el(section, "div", "", "row");
     const copyText = v.command || v.code || v.text;
-    const copy = btn(row, v.command ? "Copy fix" : "Copy", async () => {
-      await act("copy-result", { text: copyText });
-      copy.textContent = "Copied";
-    }, "primary");
+    const preferType = ["reply", "short", "stitch", "reschedule", "shorter", "longer", "formal", "casual", "translate"].includes(v.action);
+    const canType = !["done", "fill", "undo"].includes(v.action);
+    const addType = () => {
+      const target = v.item?.app ? `Type in ${v.item.app}` : "Type in app";
+      const typeBtn = btn(row, target.length <= 20 ? target : "Type in app", async () => {
+        await act("type-result", { text: copyText });
+        typeBtn.textContent = "Typed";
+      }, preferType ? "primary" : "ghost");
+      typeBtn.title = "Insert directly at your cursor without pressing Enter";
+    };
+    const addCopy = () => {
+      const copy = btn(row, v.command ? "Copy fix" : "Copy", async () => {
+        await act("copy-result", { text: copyText });
+        copy.textContent = "Copied";
+      }, preferType && canType ? "ghost" : "primary");
+    };
+    if (preferType && canType) {
+      addType();
+      addCopy();
+    } else {
+      addCopy();
+      if (canType) addType();
+    }
     btn(row, "Pin", () => act("pin-result", { text: v.text, title: v.title }));
     btn(row, "Read aloud", () => act("speak", { text: v.text }));
     if (!["done", "copy", "csv", "json", "fill", "undo"].includes(v.action)) {

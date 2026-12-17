@@ -115,7 +115,7 @@ class Agent {
   }
 
   async command(command, heard = "") {
-    const map = { reply: "reply", diagnose: "diagnose", patch: "patch", issue: "issue", tasks: "tasks", explain: "explain", docs: "docs", calendar: "calendar", book: "book", fill: "fill", csv: "csv", json: "json", pin: "pin", copy: "copy", read: "read", summarize: "summarize", snip: "snip" };
+    const map = { reply: "reply", diagnose: "diagnose", patch: "patch", issue: "issue", tasks: "tasks", explain: "explain", docs: "docs", calendar: "calendar", book: "book", fill: "fill", csv: "csv", json: "json", pin: "pin", copy: "copy", type: "type", read: "read", summarize: "summarize", snip: "snip" };
     if (command.action === "none") return this.showCapture();
     if (command.action === "dismiss") return this.ui.hide();
     if (command.action === "search") return this.history(command.query);
@@ -283,6 +283,36 @@ class Agent {
     return entry;
   }
 
+  // Types text directly at the cursor in the captured window (WhatsApp, Gmail, Slack, Discord, editors)
+  // via clipboard paste so Unicode, emojis and multiline replies never break or accidentally press Enter.
+  async typeIntoApp(text) {
+    const value = String(text || "");
+    if (!value) throw Error("Nothing to type yet.");
+    if (!this.source?.handle) throw Error("Capture a window first.");
+    const items = await this.clipboard.read().catch(() => []);
+    const types = items.flatMap((item) => item.types || []).filter((t) => !t.startsWith("electron application/"));
+    const restorable = types.every((t) => t.startsWith("text/"));
+    const previous = restorable ? await this.clipboard.readText().catch(() => "") : "";
+    await this.clipboard.writeText(value);
+    try {
+      const res = await this.worker.run("paste", { handle: this.source.handle, block: this.settings.block });
+      if (res?.blocked) {
+        this.store.log("Privacy shield", res.reason);
+        this.ui.show({ mode: "blocked", text: res.reason, app: res.app });
+        return null;
+      }
+      const targetApp = res?.app || this.source.app || "app";
+      this.store.log(`Typed into ${targetApp}`, firstSentence(value, 100));
+      this.ui.toast(`Typed into ${targetApp}`);
+      return res;
+    } finally {
+      if (restorable && previous !== value) {
+        const nowText = await this.clipboard.readText().catch(() => null);
+        if (nowText === value) await this.clipboard.writeText(previous).catch(() => {});
+      }
+    }
+  }
+
   async think(action, text, options = {}) {
     const signal = this.controller.signal;
     this.ui.show({ mode: "working", action, title: options.title || ACTIONS[action] || action, text: options.preface || "", item: this.view() });
@@ -292,6 +322,8 @@ class Agent {
       language: options.language,
       question: options.question,
       extra: options.extra,
+      app: this.current?.app || "",
+      title: this.current?.title || "", 
       onToken: (partial) => {
         const now = Date.now();
         if (now - last > 40) {
@@ -340,6 +372,8 @@ class Agent {
         case "copy-result":
           await this.copy(options.text, options.label || "Copied result");
           return await this.ui.toast("Copied to clipboard");
+        case "type-result":
+          return await this.typeIntoApp(options.text || this.result?.text);
         case "pin-result":
           return await this.pin(options.text, options.title);
         case "speak":
@@ -457,6 +491,12 @@ class Agent {
         case "copy":
           await this.copy(text, "Copied screen text");
           return await this.output("copy", text, { spoken: "Copied.", mono: true, logged: true });
+        case "type": {
+          if (this.result?.text) return await this.typeIntoApp(this.result.text);
+          const reply = await this.think("reply", text, { extra: this.linkedContext(item) });
+          await this.output("reply", reply, { speak: false });
+          return await this.typeIntoApp(reply);
+        }
         case "pin":
           return await this.pin(this.result?.text || text, ACTIONS[this.result?.action] || item.label);
         case "read":

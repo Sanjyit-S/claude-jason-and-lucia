@@ -302,3 +302,45 @@ test("store persists immediately and deduplicates identical back-to-back capture
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("llm.clean strips chatty preambles, role labels and smart quotes", () => {
+  assert.equal(llm.clean("Sure! Here is a casual reply:\n“sounds good, see you at 4”"), "sounds good, see you at 4");
+  assert.equal(llm.clean("Reply: on my way in 5"), "on my way in 5");
+  assert.equal(llm.clean("Draft reply: Let's push it to Thursday."), "Let's push it to Thursday.");
+});
+
+test("hold-to-whisper recognizes direct typing commands", () => {
+  assert.equal(parseCommand("type it").action, "type");
+  assert.equal(parseCommand("paste it in").action, "type");
+  assert.equal(parseCommand("insert this").action, "type");
+});
+
+test("agent.typeIntoApp pastes into source window and restores previous text clipboard", async () => {
+  const { Agent } = require("../src/main/agent");
+  let clip = "previous clipboard";
+  const pasted = [];
+  const logs = [];
+  const toasts = [];
+  const clipboard = {
+    read: async () => [{ types: ["text/plain"] }],
+    readText: async () => clip,
+    writeText: async (v) => { clip = v; },
+  };
+  const worker = {
+    run: async (op, req) => {
+      pasted.push({ op, req, clipboardDuringPaste: clip });
+      return { pasted: true, app: "WhatsApp" };
+    },
+  };
+  const store = { settings: { block: [] }, log: (a, d) => logs.push({ a, d }) };
+  const ui = { toast: (m) => toasts.push(m), show: () => {} };
+  const agent = new Agent({ store, worker, ui, clipboard, speaker: () => {}, ears: {}, isOwnWindow: () => false });
+  agent.source = { handle: 12345, app: "WhatsApp" };
+  await agent.typeIntoApp("on my way!");
+  assert.equal(pasted.length, 1);
+  assert.equal(pasted[0].op, "paste");
+  assert.equal(pasted[0].clipboardDuringPaste, "on my way!");
+  assert.equal(clip, "previous clipboard", "restores prior text clipboard");
+  assert.equal(toasts[0], "Typed into WhatsApp");
+  assert.equal(logs[0].a, "Typed into WhatsApp");
+});

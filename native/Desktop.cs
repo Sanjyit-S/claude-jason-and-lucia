@@ -19,8 +19,22 @@ public static class Desktop {
     [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr window, IntPtr dc, int flags);
     [DllImport("user32.dll")] static extern short GetAsyncKeyState(int code);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")] static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+    [DllImport("user32.dll")] static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, System.Text.StringBuilder text, int max);
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out Bounds value, int size);
+
+    [StructLayout(LayoutKind.Sequential)] struct INPUT { public uint type; public InputUnion u; }
+    [StructLayout(LayoutKind.Explicit)] struct InputUnion {
+        [FieldOffset(0)] public MOUSEINPUT mi;
+        [FieldOffset(0)] public KEYBDINPUT ki;
+        [FieldOffset(0)] public HARDWAREINPUT hi;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct MOUSEINPUT { public int dx, dy; public uint mouseData, dwFlags, time; public IntPtr dwExtraInfo; }
+    [StructLayout(LayoutKind.Sequential)] struct KEYBDINPUT { public ushort wVk, wScan; public uint dwFlags, time; public IntPtr dwExtraInfo; }
+    [StructLayout(LayoutKind.Sequential)] struct HARDWAREINPUT { public uint uMsg; public ushort wParamL, wParamH; }
 
     struct Bounds { public int left, top, right, bottom; }
 
@@ -262,5 +276,104 @@ public static class Desktop {
             change.Value.SetValue(undo ? "" : profile[change.Key]);
         }
         return result.ToArray();
+    }
+
+    static INPUT KeyInput(ushort vk, bool up) {
+        return new INPUT {
+            type = 1,
+            u = new InputUnion { ki = new KEYBDINPUT { wVk = vk, dwFlags = up ? 2u : 0u } }
+        };
+    }
+
+    static void FocusWindow(IntPtr window) {
+        if (GetForegroundWindow() == window) return;
+        SetForegroundWindow(window);
+        if (GetForegroundWindow() == window) return;
+        int dummy;
+        uint fgThread = (uint)GetWindowThreadProcessId(GetForegroundWindow(), out dummy);
+        uint curThread = GetCurrentThreadId();
+        if (fgThread != 0 && fgThread != curThread) {
+            AttachThreadInput(curThread, fgThread, true);
+            try { SetForegroundWindow(window); } finally { AttachThreadInput(curThread, fgThread, false); }
+        }
+    }
+
+    static bool IsEditable(AutomationElement el) {
+        if (el == null) return false;
+        try {
+            var info = el.Current;
+            if (!info.IsEnabled || info.IsOffscreen) return false;
+            if (info.ControlType == ControlType.Edit) return true;
+            object pat;
+            if (el.TryGetCurrentPattern(ValuePattern.Pattern, out pat) && !((ValuePattern)pat).Current.IsReadOnly) return true;
+        } catch { }
+        return false;
+    }
+
+    static void TryFocusChatInput(IntPtr window, bool allowFallback) {
+        try {
+            var root = AutomationElement.FromHandle(window);
+            var scope = root.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document)) ?? root;
+            var edits = scope.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit));
+            AutomationElement fallback = null;
+            foreach (AutomationElement edit in edits) {
+                try {
+                    var info = edit.Current;
+                    if (info.IsPassword || info.IsOffscreen || !info.IsEnabled || !info.IsKeyboardFocusable) continue;
+                    string label = ((info.Name ?? "") + " " + (info.HelpText ?? "")).ToLowerInvariant();
+                    if (Regex.IsMatch(label, @"\b(search|find|filter|address|url)\b")) continue;
+                    if (Regex.IsMatch(label, @"message|reply|compose|write|type|chat|comment|body")) {
+                        edit.SetFocus();
+                        Thread.Sleep(50);
+                        return;
+                    }
+                    fallback = edit;
+                } catch { }
+            }
+            if (allowFallback && fallback != null) {
+                try { fallback.SetFocus(); Thread.Sleep(50); } catch { }
+            }
+        } catch { }
+    }
+
+    // Pastes clipboard text directly at the user's cursor in `window` (WhatsApp, Gmail, Slack, Discord, editors).
+    // Never presses Enter and refuses password fields.
+    public static void Paste(IntPtr window) {
+        if (IsIconic(window)) throw new Exception("Restore the minimized window first.");
+        FocusWindow(window);
+        Thread.Sleep(70);
+        AutomationElement focused = null;
+        try { focused = AutomationElement.FocusedElement; } catch { }
+        if (focused != null) {
+            try {
+                if (focused.Current.IsPassword) throw new Exception("Refusing to type into a password field.");
+            } catch (Exception ex) {
+                if (ex.Message.Contains("password field")) throw;
+            }
+        }
+        int targetPid = 0, focusPid = 0;
+        GetWindowThreadProcessId(window, out targetPid);
+        try { if (focused != null) focusPid = focused.Current.ProcessId; } catch { }
+        bool isDoc = false;
+        try { isDoc = focused != null && focused.Current.ControlType == ControlType.Document; } catch { }
+        if (focused == null || focusPid != targetPid || !IsEditable(focused)) {
+            TryFocusChatInput(window, !isDoc);
+            try {
+                var after = AutomationElement.FocusedElement;
+                if (after != null && after.Current.IsPassword) throw new Exception("Refusing to type into a password field.");
+            } catch (Exception ex) {
+                if (ex.Message.Contains("password field")) throw;
+            }
+        }
+        for (int i = 0; i < 12 && (Down(16) || Down(17) || Down(18)); i++) Thread.Sleep(20);
+        var inputs = new[] {
+            KeyInput(0x11, false), // Ctrl down
+            KeyInput(0x56, false), // V down
+            KeyInput(0x56, true),  // V up
+            KeyInput(0x11, true),  // Ctrl up
+        };
+        uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT)));
+        if (sent == 0) System.Windows.Forms.SendKeys.SendWait("^v");
+        Thread.Sleep(120);
     }
 }

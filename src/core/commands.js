@@ -32,6 +32,7 @@ function parseCommand(raw) {
   if (/\b(csv|spreadsheet|excel)\b/.test(text)) return { action: "csv" };
   if (/\bjson\b/.test(text)) return { action: "json" };
   if (/\bpin\b/.test(text)) return { action: "pin" };
+  if (/\b(type (?:it|this|that|in|into|reply)|paste (?:it|this|that|in)|insert (?:it|this|that)|put (?:it|this) in)\b/.test(text)) return { action: "type" };
   if (/\bcopy\b/.test(text)) return { action: "copy" };
   if (/\b(read (?:it |this )?(?:aloud|out)|read it)\b/.test(text)) return { action: "read" };
   if ((m = text.match(/^(?:search|find|where (?:was|is|did i see))\s+(?:for\s+)?(.+)/))) return { action: "search", query: m[1] };
