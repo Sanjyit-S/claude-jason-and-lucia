@@ -30,14 +30,20 @@ function announce(route) {
   }
 }
 
-function firstSentence(text, max = 220) {
-  const clean = String(text || "")
+function firstSentence(text, max = 260) {
+  const stripped = String(text || "")
     .replace(/```[\s\S]*?```/g, " ")
-    .replace(/[`*_#>]/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
+    .replace(/[`*_#>]/g, "");
+  const firstLine = stripped
+    .split(/\r?\n/)
+    .map((l) => l.replace(/^\s*[•\-*]+\s*/, "").trim())
+    .find(Boolean) || "";
+  const clean = firstLine.replace(/\s+/g, " ").trim();
   const end = clean.search(/[.!?](\s|$)/);
-  return (end > 20 ? clean.slice(0, end + 1) : clean).slice(0, max);
+  const sentence = end > 20 ? clean.slice(0, end + 1) : clean;
+  if (sentence.length <= max) return sentence;
+  const cut = sentence.lastIndexOf(" ", max);
+  return sentence.slice(0, cut > 40 ? cut : max).replace(/[,;:\-–]+$/, "") + ".";
 }
 
 module.exports = { announce, firstSentence };

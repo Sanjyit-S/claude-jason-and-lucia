@@ -346,8 +346,10 @@ async function start() {
   await ready;
   if (!TEST) {
     agent.showCapture();
-    agent.say("Hi, I'm Lucía. Tap Control Shift whenever you need me.");
-    setTimeout(() => { if (!agent.current && shown) ui.hide(); }, 6000);
+    (voice ? voice.whenReady(5000) : Promise.resolve(false)).then(() => {
+      if (!agent.current) agent.say("Hi, I'm Lucía. Tap Control Shift whenever you need me.");
+    });
+    setTimeout(() => { if (!agent.current && shown) ui.hide({ keepState: true }); }, 6500);
   }
 }
 

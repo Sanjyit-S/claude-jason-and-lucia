@@ -68,9 +68,9 @@ function rich(card, text, streaming = false) {
 
 // ------------------------------------------------------------------ liquid glass material
 const PRESETS = {
-  frosted: { opacity: 92, blur: 6, bend: 11, rim: 40, light: 44, split: 12, radius: 26, tint: "#b65cd6" },
-  clear: { opacity: 76, blur: 1, bend: 17, rim: 62, light: 64, split: 26, radius: 28, tint: "#9d7bff" },
-  blur: { opacity: 97, blur: 12, bend: 6, rim: 24, light: 26, split: 5, radius: 22, tint: "#7b8fd0" },
+  frosted: { opacity: 92, blur: 6, bend: 9, rim: 36, light: 40, split: 10, radius: 26, tint: "#9b6ce8" },
+  clear: { opacity: 78, blur: 2, bend: 14, rim: 54, light: 56, split: 18, radius: 28, tint: "#9d7bff" },
+  blur: { opacity: 97, blur: 12, bend: 5, rim: 24, light: 26, split: 5, radius: 22, tint: "#7b8fd0" },
 };
 function material(name = "frosted", values = {}) {
   const optics = { ...(PRESETS[name] || PRESETS.frosted), ...values };
@@ -107,7 +107,7 @@ draggable($("header"));
 
 function resize() {
   if (!["hud", "pin"].includes(kind) || main.hidden) return;
-  send({ type: "size", height: main.offsetHeight + 34 });
+  send({ type: "size", height: main.offsetHeight + 38 });
 }
 new ResizeObserver(resize).observe(main);
 

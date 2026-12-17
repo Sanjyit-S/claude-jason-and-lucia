@@ -9,7 +9,7 @@ const { table, csv, json, regular } = require("../src/core/table");
 const { parseCommand } = require("../src/core/commands");
 const { diagnosis, terminalPatch } = require("../src/core/fastpath");
 const { reconstruct } = require("../src/core/layout");
-const { announce } = require("../src/core/speech");
+const { announce, firstSentence } = require("../src/core/speech");
 const composio = require("../src/services/composio");
 const docs = require("../src/services/docs");
 const llm = require("../src/services/llm");
@@ -343,4 +343,12 @@ test("agent.typeIntoApp pastes into source window and restores previous text cli
   assert.equal(clip, "previous clipboard", "restores prior text clipboard");
   assert.equal(toasts[0], "Typed into WhatsApp");
   assert.equal(logs[0].a, "Typed into WhatsApp");
+});
+
+test("firstSentence avoids mid-word truncation and handles bulleted lists cleanly", () => {
+  assert.equal(firstSentence("• First bullet without period\n• Second bullet"), "First bullet without period");
+  const long = "word ".repeat(80).trim();
+  const out = firstSentence(long, 120);
+  assert.ok(out.length <= 121);
+  assert.ok(out.endsWith("word."), "trims on a word boundary: " + out);
 });

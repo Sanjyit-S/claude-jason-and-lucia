@@ -1,7 +1,7 @@
 // Liquid glass for Lucia, drawn by the vendored engine from github.com/bilalgursen/liquid-glass (MIT).
 // A transparent Electron window cannot sample the desktop behind it, so the lens refracts
-// Lucia's own painted backing (her ribbon colours) — the bevel, rim light, dispersion and
-// frost all come from the engine's shader. Settings › Liquid glass drives every parameter.
+// Lucia's own painted backing — the bevel, rim light, dispersion and frost all come from
+// the engine's shader. Settings › Liquid glass drives every parameter.
 import { getGlassEngine } from "./vendor/liquid-glass.mjs";
 
 const host = document.querySelector("main");
@@ -16,35 +16,46 @@ const surfaces = new Map();
 let settings = {};
 
 function hex(color, alpha) {
-  return color + Math.round(alpha * 255).toString(16).padStart(2, "0");
+  const c = /^#[0-9a-f]{6}$/i.test(color || "") ? color : "#8b6ce8";
+  return c + Math.round(alpha * 255).toString(16).padStart(2, "0");
 }
 
-function paint(ctx, width, height, primary) {
+function paint(ctx, width, height, primary, isButton) {
   const base = ctx.createLinearGradient(0, 0, width, height);
   if (primary) {
-    base.addColorStop(0, "#fde6f1");
-    base.addColorStop(0.55, "#eedcff");
-    base.addColorStop(1, "#ffe0d5");
-  } else {
-    base.addColorStop(0, "#2a2136");
-    base.addColorStop(0.55, "#17131f");
-    base.addColorStop(1, "#261b2a");
+    // Clean pearl-lavender primary pill (no harsh pink/peach split)
+    base.addColorStop(0, "#f7f3fc");
+    base.addColorStop(0.5, "#efe8fa");
+    base.addColorStop(1, "#eae2f7");
+    ctx.fillStyle = base;
+    ctx.fillRect(0, 0, width, height);
+    return;
   }
+  if (isButton) {
+    // Uniform dark smoked glass for secondary chips (no purple/black/red vertical bands)
+    base.addColorStop(0, "#272233");
+    base.addColorStop(1, "#1e1a28");
+    ctx.fillStyle = base;
+    ctx.fillRect(0, 0, width, height);
+    const sheen = ctx.createLinearGradient(0, 0, 0, height);
+    sheen.addColorStop(0, "rgba(255, 255, 255, 0.08)");
+    sheen.addColorStop(0.5, "rgba(255, 255, 255, 0.01)");
+    sheen.addColorStop(1, "rgba(0, 0, 0, 0.12)");
+    ctx.fillStyle = sheen;
+    ctx.fillRect(0, 0, width, height);
+    return;
+  }
+  // Main pill: smooth dark smoked glass with a subtle, even ambient tint
+  base.addColorStop(0, "#211c2c");
+  base.addColorStop(0.55, "#191522");
+  base.addColorStop(1, "#1e1828");
   ctx.fillStyle = base;
   ctx.fillRect(0, 0, width, height);
-  if (!primary) {
-    // Lucia's ribbon glows faintly through the glass from the top-left and bottom-right.
-    const a = ctx.createRadialGradient(width * 0.08, -height * 0.2, 0, width * 0.08, -height * 0.2, width * 0.5);
-    a.addColorStop(0, hex(settings.tint || "#b65cd6", 0.42));
-    a.addColorStop(1, hex(settings.tint || "#b65cd6", 0));
-    ctx.fillStyle = a;
-    ctx.fillRect(0, 0, width, height);
-    const b = ctx.createRadialGradient(width * 0.95, height * 1.15, 0, width * 0.95, height * 1.15, width * 0.45);
-    b.addColorStop(0, "#f0443a33");
-    b.addColorStop(1, "#f0443a00");
-    ctx.fillStyle = b;
-    ctx.fillRect(0, 0, width, height);
-  }
+  const glow = ctx.createRadialGradient(width * 0.15, -height * 0.25, 0, width * 0.15, -height * 0.25, width * 0.85);
+  glow.addColorStop(0, hex(settings.tint || "#9b6ce8", 0.16));
+  glow.addColorStop(1, hex(settings.tint || "#9b6ce8", 0));
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, width, height);
 }
 
 function add(element) {
@@ -71,18 +82,18 @@ function add(element) {
       return {
         left: 0, top: 0, width, height, cx: width / 2, cy: height / 2, hx: width / 2, hy: height / 2,
         radius, screenX: x + width / 2, screenY: y + height / 2,
-        unit: Math.min(height, 75) / 120, bodyX: 0, bevel: 18, shadow: 0, shadowSoftness: 2, shadowOffset: 0,
+        unit: Math.min(height, 75) / 120, bodyX: 0, bevel: isButton ? 10 : 16, shadow: 0, shadowSoftness: 2, shadowOffset: 0,
         strength: (settings.light ?? 44) / 100,
-        color: primary ? [0.97, 0.9, 0.99] : [0.1, 0.08, 0.14],
-        surface: [0.1, 0.08, 0.13], edgeClear: 0.5,
+        color: primary ? [0.95, 0.92, 0.99] : [0.11, 0.09, 0.15],
+        surface: [0.11, 0.09, 0.15], edgeClear: 0.5,
         border: [1, 1, 1], borderAlpha: (settings.rim ?? 40) / 100, borderWidth: 1, cursorLight: true,
         refraction: {
-          paint: (ctx) => paint(ctx, width, height, primary),
-          refract: (settings.bend ?? 11) / 2, magnify: 0.02, dispersion: 0.03, blurCenter: 0, blurEdge: 1,
-          frost: isButton ? 0.22 : 0.46, blur: settings.blur ?? 6,
-          bezel: { depth: Math.min(18, radius), bend: settings.bend ?? 11, split: (settings.split ?? 12) / 100, shine: (settings.light ?? 44) / 100 },
+          paint: (ctx) => paint(ctx, width, height, primary, isButton),
+          refract: (settings.bend ?? 11) / (isButton ? 3.5 : 2.2), magnify: 0.015, dispersion: 0.015, blurCenter: 0, blurEdge: 1,
+          frost: isButton ? 0.18 : 0.44, blur: settings.blur ?? 6,
+          bezel: { depth: Math.min(isButton ? 10 : 16, radius), bend: (settings.bend ?? 11) * (isButton ? 0.6 : 0.85), split: (settings.split ?? 12) / 140, shine: (settings.light ?? 44) / 110 },
         },
-        tune: { saturation: 1.35, rim: (settings.rim ?? 40) / 40 },
+        tune: { saturation: 1.06, rim: (settings.rim ?? 40) / 42 },
       };
     },
   };
