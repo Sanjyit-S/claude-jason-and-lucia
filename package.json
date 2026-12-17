@@ -1,0 +1,18 @@
+{
+  "name": "lucia",
+  "productName": "Lucia",
+  "version": "1.0.0",
+  "description": "Lucia: an ambient, screen-aware second-brain co-pilot for Windows. Tap Ctrl + Shift.",
+  "private": true,
+  "main": "src/main/main.js",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/",
+    "smoke": "electron test/smoke.js",
+    "check": "powershell -NoProfile -ExecutionPolicy Bypass -File native/worker.ps1 -Check"
+  },
+  "devDependencies": {
+    "electron": "45.7.0"
+  }
+}

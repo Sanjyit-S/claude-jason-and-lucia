@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; connect-src 'none'; form-action 'none'"
+    />
+    <title>Lucia</title>
+    <link rel="stylesheet" href="hud.css" />
+    <script type="module" src="optics.mjs"></script>
+    <script defer src="hud.js"></script>
+  </head>
+  <body>
+    <main hidden>
+      <div class="halo" aria-hidden="true"></div>
+      <header>
+        <img class="logo" src="../assets/lucia.png" width="40" height="40" alt="" draggable="false" />
+        <div class="heading">
+          <div class="title"><strong>Lucia</strong><span class="kind"></span></div>
+          <div class="telemetry"></div>
+        </div>
+        <nav aria-label="Lucia controls"></nav>
+      </header>
+      <section></section>
+      <div class="toast" role="status" hidden></div>
+    </main>
+    <div id="selection" hidden></div>
+    <div id="snip-hint" hidden>Drag over the part you want Lucia to read · Esc to cancel</div>
+  </body>
+</html>
