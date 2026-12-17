@@ -13,6 +13,12 @@ using System.Windows.Automation;
 
 public static class Desktop {
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern IntPtr GetTopWindow(IntPtr window);
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr window, uint cmd);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr window, int index);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, System.Text.StringBuilder text, int max);
+    [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")] static extern int DwmGetWindowInt(IntPtr window, int attribute, out int value, int size);
     [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
     [DllImport("user32.dll")] public static extern int GetWindowThreadProcessId(IntPtr window, out int process);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out Bounds rect);
@@ -42,6 +48,41 @@ public static class Desktop {
         var sb = new System.Text.StringBuilder(512);
         int len = GetWindowText(window, sb, sb.Capacity);
         return len > 0 ? sb.ToString() : "";
+    }
+
+    static readonly HashSet<string> ShellClasses = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+        "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "WorkerW",
+        "NotifyIconOverflowWindow", "ForegroundStaging", "EdgeUiInputTopWndClass",
+        "ApplicationManager_DesktopShellWindow", "MultitaskingViewFrame", "Windows.UI.Core.CoreWindow"
+    };
+
+    static bool IsValidTarget(IntPtr window, HashSet<long> skip) {
+        if (window == IntPtr.Zero || skip.Contains(window.ToInt64())) return false;
+        if (!IsWindowVisible(window) || IsIconic(window)) return false;
+        int cloaked = 0;
+        if (DwmGetWindowInt(window, 14, out cloaked, 4) == 0 && cloaked != 0) return false;
+        if ((GetWindowLong(window, -20) & 0x00000080) != 0) return false; // skip WS_EX_TOOLWINDOW
+        var cls = new System.Text.StringBuilder(128);
+        if (GetClassName(window, cls, cls.Capacity) > 0 && ShellClasses.Contains(cls.ToString())) return false;
+        Bounds b;
+        if (!GetWindowRect(window, out b)) return false;
+        if (b.right - b.left < 120 || b.bottom - b.top < 80) return false;
+        return Title(window).Length > 0;
+    }
+
+    // Finds the foreground app window, or if Lucia / taskbar / shell currently has focus,
+    // walks down the Win32 Z-order to pick the topmost visible user window underneath.
+    public static IntPtr TopWindow(long[] ignore) {
+        var skip = new HashSet<long>();
+        if (ignore != null) {
+            foreach (var h in ignore) if (h != 0) skip.Add(h);
+        }
+        IntPtr fg = GetForegroundWindow();
+        if (IsValidTarget(fg, skip)) return fg;
+        for (IntPtr h = GetTopWindow(IntPtr.Zero); h != IntPtr.Zero; h = GetWindow(h, 2)) {
+            if (IsValidTarget(h, skip)) return h;
+        }
+        return fg;
     }
 
     // Visible frame (without the invisible resize border Windows 10/11 adds).

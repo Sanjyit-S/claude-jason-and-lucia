@@ -37,8 +37,8 @@ function describe(plan) {
 }
 
 class Agent {
-  constructor({ store, worker, ui, clipboard, speaker, ears, isOwnWindow }) {
-    Object.assign(this, { store, worker, ui, clipboard, speaker, ears, isOwnWindow });
+  constructor({ store, worker, ui, clipboard, speaker, ears, isOwnWindow, getOwnHandles }) {
+    Object.assign(this, { store, worker, ui, clipboard, speaker, ears, isOwnWindow, getOwnHandles });
     this.current = null; // active capture item
     this.source = null; // window the capture came from
     this.result = null; // last generated text, the target of tweaks
@@ -68,14 +68,18 @@ class Agent {
   }
 
   // ------------------------------------------------------------------ gestures
+  ignoreHandles() {
+    return typeof this.getOwnHandles === "function" ? this.getOwnHandles() : [];
+  }
+
   async onTap(handle) {
     if (this.settings.paused) return;
-    if (handle && this.isOwnWindow(handle)) return this.ui.hide();
+    const target = handle && this.isOwnWindow(handle) ? null : handle;
     const now = Date.now();
-    const double = now - this.lastTap.time < 450 && this.lastTap.handle === handle;
-    this.lastTap = { time: now, handle };
-    if (double) return this.snip(handle);
-    return this.capture({ handle });
+    const double = now - this.lastTap.time < 450 && this.lastTap.handle === (target || 0);
+    this.lastTap = { time: now, handle: target || 0 };
+    if (double) return this.snip(target);
+    return this.capture({ handle: target });
   }
 
   async captureActive() {
@@ -84,12 +88,14 @@ class Agent {
   }
 
   async onHold(handle) {
-    if (this.settings.paused || this.isOwnWindow(handle)) return;
+    if (this.settings.paused) return;
+    const target = handle && this.isOwnWindow(handle) ? null : handle;
     const signal = this.begin();
-    this.listening = { heard: null, handle };
+    this.listening = { heard: null, handle: target };
     this.ears.start(false);
+    if (!this.listening) return;
     this.ui.show({ mode: "listening", text: "Listening… release to send" });
-    this.capturing = this.capture({ handle, quiet: true, signal }).catch(() => null);
+    this.capturing = this.capture({ handle: target, quiet: true, signal }).catch(() => this.current);
   }
 
   onRelease() {
@@ -98,11 +104,12 @@ class Agent {
 
   async listenFromButton() {
     if (this.listening) return this.ears.stop();
-    this.begin();
+    const signal = this.begin();
     this.listening = { heard: null };
-    this.capturing = Promise.resolve(this.current);
     this.ears.start(true);
+    if (!this.listening) return;
     this.ui.show({ mode: "listening", text: "Listening… just speak" });
+    this.capturing = this.capture({ quiet: true, signal }).catch(() => this.current);
   }
 
   async onHeard(text) {
@@ -135,7 +142,7 @@ class Agent {
     signal = signal || this.begin();
     const started = performance.now();
     if (!quiet) this.ui.show({ mode: "scanning", text: area ? "Reading region…" : "Reading window…" }, { atCursor: !area });
-    const request = { handle, area, ocr: this.settings.ocr, block: this.settings.block };
+    const request = { handle: handle && this.isOwnWindow(handle) ? null : handle, area, ocr: this.settings.ocr, block: this.settings.block, ignore: this.ignoreHandles() };
     if (area && this.source) Object.assign(request, { handle: this.source.handle, stamp: this.source.stamp });
     let data;
     try {
@@ -184,9 +191,11 @@ class Agent {
       },
     };
     delete item.routeMs;
+    const prev = this.current;
+    const unchanged = quiet && prev && prev.app === item.app && (prev.title || "") === (item.title || "") && prev.text === item.text;
     this.store.addItem(item);
-    this.current = item;
-    this.result = null;
+    this.current = unchanged ? prev : item;
+    if (!unchanged) this.result = null;
     const { ocr, ...info } = data;
     this.source = { ...info, id: item.id };
     if (!quiet) {
@@ -254,7 +263,7 @@ class Agent {
   async snip(handle) {
     const signal = this.begin();
     try {
-      const target = await this.worker.run("target", { handle: handle || this.source?.handle, block: this.settings.block });
+      const target = await this.worker.run("target", { handle: handle && !this.isOwnWindow(handle) ? handle : null, block: this.settings.block, ignore: this.ignoreHandles() });
       if (signal.aborted) return;
       if (target.blocked) return this.ui.show({ mode: "blocked", text: target.reason });
       this.source = { ...target, id: null };
@@ -304,7 +313,7 @@ class Agent {
     const previous = restorable ? await this.clipboard.readText().catch(() => "") : "";
     await this.clipboard.writeText(value);
     try {
-      const res = await this.worker.run("paste", { handle: this.source.handle, block: this.settings.block });
+      const res = await this.worker.run("paste", { handle: this.source.handle, block: this.settings.block, ignore: this.ignoreHandles() });
       if (res?.blocked) {
         this.store.log("Privacy shield", res.reason);
         this.ui.show({ mode: "blocked", text: res.reason, app: res.app });
@@ -374,10 +383,12 @@ class Agent {
         }
         case "inspect":
           return item && this.ui.show({ mode: "inspect", item: this.view(), text: item.text, all: Object.entries(ACTIONS).map(([id, label]) => ({ id, label })) });
+        case "rescan":
+          return await this.captureActive();
         case "voice":
           return await this.listenFromButton();
         case "snip":
-          return await this.snip(this.source?.handle);
+          return await this.snip();
         case "copy-result":
           await this.copy(options.text, options.label || "Copied result");
           return await this.ui.toast("Copied to clipboard");

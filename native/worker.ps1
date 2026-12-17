@@ -102,8 +102,17 @@ $script:deny = '(?i)1password|bitwarden|keepass|lastpass|dashlane|proton.?pass|n
 $script:browsers = '^(chrome|msedge|firefox|brave|opera|vivaldi|arc|zen|librewolf)$'
 
 function Get-Target($request) {
-    $handle = [Desktop]::GetForegroundWindow()
-    if ($request.handle) { $handle = [IntPtr]([long]$request.handle) }
+    $ignoreList = New-Object 'System.Collections.Generic.List[long]'
+    if ($request.ignore) {
+        foreach ($h in @($request.ignore)) { if ($h) { [void]$ignoreList.Add([long]$h) } }
+    }
+    $ignore = $ignoreList.ToArray()
+    $handle = [IntPtr]::Zero
+    if ($request.handle) {
+        $cand = [long]$request.handle
+        if (!$ignoreList.Contains($cand)) { $handle = [IntPtr]$cand }
+    }
+    if ($handle -eq [IntPtr]::Zero) { $handle = [Desktop]::TopWindow($ignore) }
     if ($handle -eq [IntPtr]::Zero) { throw 'No active window.' }
     $processId = 0
     [void][Desktop]::GetWindowThreadProcessId($handle, [ref]$processId)

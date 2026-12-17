@@ -387,3 +387,47 @@ test("default model is llama3.2:3b across store and llm service", () => {
   assert.equal(DEFAULTS.model, "llama3.2:3b");
   assert.equal(llm.model, "llama3.2:3b");
 });
+
+test("captureActive, listenFromButton, and snip always target the current screen and exclude Lucia windows", async () => {
+  const { Agent } = require("../src/main/agent");
+  const calls = [];
+  let screenNo = 0;
+  const screens = [
+    { handle: 101, stamp: "s1", app: "Code", title: "app.py", width: 800, height: 600, grabMs: 10, ocr: { backend: "Windows OCR", ms: 20, lines: [{ x: 0, y: 0, width: 300, height: 20, text: "def first_screen(): pass" }] } },
+    { handle: 202, stamp: "s2", app: "chrome", title: "Pricing Table", width: 800, height: 600, grabMs: 10, ocr: { backend: "Windows OCR", ms: 20, lines: [{ x: 0, y: 0, width: 100, height: 20, text: "Plan" }, { x: 200, y: 0, width: 100, height: 20, text: "Price" }, { x: 0, y: 40, width: 100, height: 20, text: "Pro" }, { x: 200, y: 40, width: 100, height: 20, text: "$20" }] } },
+  ];
+  const items = [];
+  const store = { settings: { ocr: "Auto", block: [], speak: false, announce: false }, items, addItem: (i) => items.unshift(i), log: () => {} };
+  const worker = {
+    run: async (op, req) => {
+      calls.push({ op, req });
+      if (op === "capture") return screens[Math.min(screenNo++, screens.length - 1)];
+      if (op === "target") return { handle: 202, stamp: "s2", app: "chrome", title: "Pricing Table", x: 0, y: 0, width: 800, height: 600, blocked: false };
+      return {};
+    },
+  };
+  const ui = { show: () => {}, hide: () => {}, toast: () => {}, snip: async () => {} };
+  const ears = { start: () => {}, stop: () => {} };
+  const agent = new Agent({ store, worker, ui, clipboard: {}, speaker: () => {}, ears, getOwnHandles: () => [999], isOwnWindow: (h) => Number(h) === 999 });
+
+  await agent.captureActive();
+  assert.equal(agent.current.app, "Code");
+  assert.deepEqual(calls[0].req.ignore, [999]);
+
+  // Clicking mic button must capture the NEW screen (chrome), not stay stuck on Code
+  await agent.listenFromButton();
+  await agent.capturing;
+  assert.equal(agent.current.app, "chrome");
+  assert.equal(agent.current.title, "Pricing Table");
+
+  // Clicking snip icon must NOT pass stale handle 101 or 202
+  await agent.act("snip");
+  const targetCall = calls.find((c) => c.op === "target");
+  assert.equal(targetCall.req.handle, null);
+  assert.deepEqual(targetCall.req.ignore, [999]);
+
+  // Tapping Ctrl+Shift when Lucia's own window had focus must clear handle and capture behind Lucia
+  await agent.onTap(999);
+  const lastCap = calls.filter((c) => c.op === "capture").pop();
+  assert.equal(lastCap.req.handle, null);
+});

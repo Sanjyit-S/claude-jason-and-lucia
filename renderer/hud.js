@@ -9,6 +9,7 @@ const act = (action, options = {}) => send({ type: "act", action, options });
 let view = {};
 
 const ICONS = {
+  rescan: "M4 12a8 8 0 0 1 13.7-5.6L20 8.5 M20 4v4.5h-4.5 M20 12a8 8 0 0 1-13.7 5.6L4 15.5 M4 20v-4.5h4.5",
   voice: "M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3z M5.5 11a6.5 6.5 0 0 0 13 0 M12 17.5V21",
   snip: "M8 3H5a2 2 0 0 0-2 2v3 M16 3h3a2 2 0 0 1 2 2v3 M3 16v3a2 2 0 0 0 2 2h3 M21 16v3a2 2 0 0 1-2 2h-3 M8 9h8v6H8z",
   history: "M10.5 4a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13z M15.5 15.5 20 20",
@@ -136,7 +137,8 @@ function header(v) {
   };
   $(".title strong").textContent = titles[v.mode] || "Lucia";
   const kindEl = $(".kind");
-  kindEl.textContent = item && ["capture", "result", "working"].includes(v.mode) ? `${item.label} · ${item.app}` : "";
+  const where = item ? (item.title && item.title.toLowerCase() !== item.app.toLowerCase() ? `${item.app} · ${item.title.slice(0, 26)}` : item.app) : "";
+  kindEl.textContent = item && ["capture", "result", "working"].includes(v.mode) ? `${item.label} · ${where}` : "";
   kindEl.className = "kind" + (item && v.mode === "capture" ? " link" : "");
   kindEl.onclick = item && v.mode === "capture" ? () => act("inspect") : null;
   kindEl.title = item ? "See what Lucia read and every action" : "";
@@ -162,13 +164,17 @@ function header(v) {
   }
   const home = ["welcome", "capture"].includes(v.mode);
   if (home) {
+    icon("rescan", "Scan current screen (Ctrl + Shift or Ctrl + Shift + L)", () => act("rescan"));
     icon("voice", "Speak a command (or hold Ctrl + Shift)", () => act("voice"));
-    if (item) icon("snip", "Snip a region (or double-tap Ctrl + Shift)", () => act("snip"));
+    icon("snip", "Snip a region (or double-tap Ctrl + Shift)", () => act("snip"));
     icon("history", "Search captures · Ctrl + Shift + Space", () => act("history"));
     icon("graph", "Concept graph", () => act("graph"));
     icon("activity", "Activity & undo", () => act("activity"));
     icon("settings", "Settings", () => act("settings"));
-  } else if (!["scanning", "listening"].includes(v.mode)) icon("back", "Back", () => act("back"));
+  } else if (!["scanning", "listening"].includes(v.mode)) {
+    icon("rescan", "Scan current screen (Ctrl + Shift or Ctrl + Shift + L)", () => act("rescan"));
+    icon("back", "Back", () => act("back"));
+  }
   if (v.mode === "listening") icon("voice", "Stop listening", () => act("voice"), true);
   icon("close", "Close · Esc", () => send({ type: "close" }));
 }
@@ -176,8 +182,10 @@ function header(v) {
 // ------------------------------------------------------------------ views
 const views = {
   welcome() {
-    const card = el(section, "div", "", "row");
-    el(card, "div", "Tap Ctrl + Shift on any window and I'll read it and suggest three actions. Hold to speak, double-tap to snip a region.", "note");
+    el(section, "div", "Tap Ctrl + Shift (or Ctrl + Shift + L) on any window and I'll read it and suggest three actions. Hold to speak, double-tap to snip.", "note");
+    const row = el(section, "div", "", "row");
+    btn(row, "Scan active window", () => act("rescan"), "primary");
+    btn(row, "Snip region", () => act("snip"));
   },
   scanning(v) {
     status(section, v.text || "Reading…");

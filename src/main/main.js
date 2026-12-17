@@ -321,7 +321,7 @@ async function start() {
   hud = makeWindow("hud", { width: HUD_WIDTH, height: hudHeight });
   hud.on("closed", () => (hud = null));
   startWorker();
-  agent = new Agent({ store, worker, ui, clipboard, speaker, ears: earsApi, isOwnWindow: (h) => ownHandles().includes(Number(h)) });
+  agent = new Agent({ store, worker, ui, clipboard, speaker, ears: earsApi, getOwnHandles: ownHandles, isOwnWindow: (h) => ownHandles().includes(Number(h)) });
   ipcMain.handle("lucia", (event, message) =>
     handle(event, message).catch((error) => {
       if (error.name !== "AbortError") ui.show({ mode: "error", text: error.message });
@@ -337,8 +337,8 @@ async function start() {
   tray.setToolTip("Lucia · tap Ctrl + Shift");
   const menu = () =>
     Menu.buildFromTemplate([
-      { label: "Show Lucia   Ctrl+Shift+L", click: () => agent.showCapture() },
-      { label: "Capture active window   Ctrl+Alt+L", click: () => agent.captureActive() },
+      { label: "Capture active window   Ctrl+Shift+L", click: () => agent.captureActive() },
+      { label: "Show last capture", click: () => agent.showCapture() },
       { label: "Search captures   Ctrl+Shift+Space", click: () => agent.act("history") },
       { label: "Session graph", click: () => agent.act("graph") },
       { label: "Activity & undo", click: () => agent.act("activity") },
@@ -350,7 +350,7 @@ async function start() {
   tray.setContextMenu(menu());
   tray.on("click", () => agent.showCapture());
   globalShortcut.register("Control+Shift+Space", () => agent.act("history"));
-  globalShortcut.register("Control+Shift+L", () => agent.showCapture());
+  globalShortcut.register("Control+Shift+L", () => agent.captureActive());
   globalShortcut.register("Control+Alt+L", () => agent.captureActive());
   await ready;
   if (!TEST) {
