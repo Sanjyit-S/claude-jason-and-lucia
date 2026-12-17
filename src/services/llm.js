@@ -1,8 +1,44 @@
 "use strict";
-// Local reasoning through Ollama (free, offline, on your GPU). Screen text is passed as data only.
+// Hybrid reasoning: fast free cloud APIs (Gemini, Groq, OpenRouter) with automatic local Ollama fallback.
+// Every capture is redacted locally BEFORE leaving the machine, and screen text is passed as data only.
 const { redact } = require("../core/redact");
 
 const HOST = process.env.LUCIA_OLLAMA || "http://127.0.0.1:11434";
+
+const PROVIDERS = {
+  gemini: {
+    name: "Gemini",
+    label: "Google Gemini API (Free)",
+    defaultModel: "gemini-3.8-flash",
+    endpoint: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+    env: "GEMINI_API_KEY",
+    hint: "Free key (no card): aistudio.google.com · Recommended: gemini-3.8-flash or gemini-3.6-flash",
+  },
+  groq: {
+    name: "Groq",
+    label: "Groq Cloud (Free · ultra fast)",
+    defaultModel: "openai/gpt-oss-120b",
+    endpoint: "https://api.groq.com/openai/v1/chat/completions",
+    env: "GROQ_API_KEY",
+    hint: "Free key (no card): console.groq.com · Recommended: openai/gpt-oss-120b or qwen/qwen3.8-27b",
+  },
+  openrouter: {
+    name: "OpenRouter",
+    label: "OpenRouter (Free models)",
+    defaultModel: "google/gemma-4-31b-it:free",
+    endpoint: "https://openrouter.ai/api/v1/chat/completions",
+    env: "OPENROUTER_API_KEY",
+    hint: "Free key: openrouter.ai/keys · Recommended: google/gemma-4-31b-it:free",
+  },
+  ollama: {
+    name: "Ollama",
+    label: "Local Ollama (100% offline)",
+    defaultModel: "llama3.2:3b",
+    endpoint: HOST + "/api/chat",
+    env: "",
+    hint: "Runs 100% offline on your GPU via Ollama.",
+  },
+};
 
 const SYSTEM =
   "You are Lucía, a sharp, natural desktop co-pilot.\n" +
@@ -66,7 +102,7 @@ const CREATIVE_TASKS = new Set(["reply", "short", "stitch", "reschedule", "casua
 const STRICT_TASKS = new Set(["diagnose", "patch", "issue", "columns", "fields", "tasks", "grounded"]);
 
 function parseJson(raw) {
-  const text = String(raw || "").trim();
+  const text = clean(raw);
   try {
     return JSON.parse(text);
   } catch {
@@ -78,12 +114,14 @@ function parseJson(raw) {
         return JSON.parse(fenced.slice(start, end + 1));
       } catch {}
     }
-    throw Error("Local model returned invalid structured data. Try again.");
+    throw Error("Model returned invalid structured data. Try again.");
   }
 }
 
 function clean(text) {
   return String(text || "")
+    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .replace(/<think>[\s\S]*$/i, "")
     .replace(/^\s*(?:sure|of course|certainly|absolutely|okay|ok)[,!.\s]*/i, "")
     .replace(/^\s*(?:here(?:'s| is| are)[^:\n]{0,60}:|(?:suggested |draft |casual |formal )?(?:reply|message|response|draft|translation|rewrite)\s*:)\s*/i, "")
     .replace(/^\s*based on (?:the )?(?:captured? (?:screen|text)|screenshot|context)[,:]?\s*/i, "")
@@ -91,71 +129,216 @@ function clean(text) {
     .trim();
 }
 
-let model = process.env.LUCIA_MODEL || "llama3.2:3b";
+const config = {
+  provider: process.env.LUCIA_PROVIDER || "ollama",
+  model: process.env.LUCIA_MODEL || "llama3.2:3b",
+  cloudModel: process.env.LUCIA_CLOUD_MODEL || PROVIDERS.gemini.defaultModel,
+  apiKey: "",
+};
+
 function setModel(name) {
-  if (name) model = name;
+  if (name) config.model = name;
+}
+
+function configure(settings = {}) {
+  if (settings.llmProvider && PROVIDERS[settings.llmProvider]) config.provider = settings.llmProvider;
+  if (settings.model) config.model = settings.model;
+  if (settings.cloudModel) config.cloudModel = settings.cloudModel;
+  if (typeof settings.llmKey === "string") config.apiKey = settings.llmKey;
+}
+
+function activeKey(provider = config.provider) {
+  const spec = PROVIDERS[provider];
+  if (!spec || provider === "ollama") return "";
+  return (config.apiKey || (spec.env ? process.env[spec.env] : "") || "").trim();
+}
+
+function isCloud() {
+  return config.provider !== "ollama" && !!PROVIDERS[config.provider];
 }
 
 async function status(signal) {
+  let ollama = { online: false, models: [], ready: false };
   try {
     const res = await fetch(HOST + "/api/tags", { signal: signal || AbortSignal.timeout(1500) });
     const data = await res.json();
     const names = (data.models || []).map((m) => m.name);
-    return { online: true, models: names, ready: names.includes(model) || names.some((n) => n.startsWith(model + ":")) };
-  } catch {
-    return { online: false, models: [], ready: false };
-  }
+    ollama = { online: true, models: names, ready: names.includes(config.model) || names.some((n) => n.startsWith(config.model + ":")) };
+  } catch {}
+  const cloud = isCloud();
+  const cloudConfigured = cloud && !!activeKey();
+  return {
+    ...ollama,
+    provider: config.provider,
+    providerName: PROVIDERS[config.provider]?.name || "Ollama",
+    cloud,
+    cloudModel: config.cloudModel || PROVIDERS[config.provider]?.defaultModel || "",
+    cloudConfigured,
+    ready: cloud ? cloudConfigured || ollama.ready : ollama.ready,
+  };
 }
 
-// Load the model into GPU memory ahead of time so the first answer is quick.
+// Load the local model into GPU memory ahead of time only when Ollama is the active provider.
 async function warm() {
+  if (isCloud() && activeKey()) return true;
   try {
-    await fetch(HOST + "/api/generate", { method: "POST", body: JSON.stringify({ model, prompt: "", keep_alive: "30m" }), signal: AbortSignal.timeout(60000) });
+    await fetch(HOST + "/api/generate", { method: "POST", body: JSON.stringify({ model: config.model, prompt: "", keep_alive: "30m" }), signal: AbortSignal.timeout(60000) });
     return true;
   } catch {
     return false;
   }
 }
 
-async function run(task, text, { signal, onToken, language, question, json = false, extra = "", app = "", title = "" } = {}) {
-  if (!TASKS[task]) throw Error("Unknown task " + task);
+function buildMessages(task, text, { language, question, extra = "", app = "", title = "", safeCloud = false } = {}) {
   const instruction = TASKS[task].replace("{language}", language || "English");
+  const safeText = safeCloud ? redact(String(text || "")).text : String(text || "");
+  const safeExtra = safeCloud && extra ? redact(String(extra)).text : String(extra || "");
+  const limit = safeCloud ? 12000 : 6000;
+  const where = [app, title].filter(Boolean).join(" — ");
+  return [
+    { role: "system", content: SYSTEM },
+    {
+      role: "user",
+      content:
+        (safeExtra ? safeExtra + "\n\n" : "") +
+        (where ? "Active window: " + where + "\n" : "") +
+        "<capture>\n" + safeText.slice(0, limit) + "\n</capture>\n\n" +
+        (question ? "User question: " + question + "\n\n" : "") +
+        "Task: " + instruction,
+    },
+  ];
+}
+
+function extractText(content) {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) return content.map((p) => (typeof p === "string" ? p : p?.text || "")).join("");
+  return "";
+}
+
+async function runCloud(task, text, opts = {}) {
+  const { signal, onToken, json = false } = opts;
+  const spec = PROVIDERS[config.provider];
+  const key = activeKey();
+  if (!key) {
+    const e = Error(`Add your free ${spec.name} API key in Settings › AI reasoning.`);
+    e.offline = true;
+    e.noKey = true;
+    throw e;
+  }
+  const cloudModel = (config.cloudModel || spec.defaultModel).trim();
+  const temperature = STRICT_TASKS.has(task) ? 0.15 : CREATIVE_TASKS.has(task) ? 0.45 : 0.25;
+  const messages = buildMessages(task, text, { ...opts, safeCloud: true });
+  const headers = {
+    "content-type": "application/json",
+    authorization: `Bearer ${key}`,
+  };
+  if (config.provider === "openrouter") {
+    headers["HTTP-Referer"] = "https://github.com/Sanjyit-S/claude-jason-and-lucia";
+    headers["X-Title"] = "Lucia Co-Pilot";
+  }
+
+  const sendReq = async (useJsonFormat) => {
+    const body = {
+      model: cloudModel,
+      messages,
+      temperature,
+      max_tokens: json ? 2048 : 1024,
+      stream: !json,
+    };
+    if (useJsonFormat) body.response_format = { type: "json_object" };
+    return fetch(spec.endpoint, { method: "POST", headers, body: JSON.stringify(body), signal });
+  };
+
+  let res;
+  try {
+    res = await sendReq(json);
+    if (json && res.status === 400) res = await sendReq(false);
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    const e = Error(`${spec.name} unreachable (${error.message}).`);
+    e.offline = true;
+    e.retryable = true;
+    throw e;
+  }
+
+  if (!res.ok) {
+    const errBody = await res.json().catch(() => ({}));
+    const msg = errBody?.error?.message || errBody?.message || `HTTP ${res.status}`;
+    if (res.status === 401 || res.status === 403) {
+      throw Error(`${spec.name} API key rejected (${res.status}). Check Settings › AI reasoning.`);
+    }
+    if (res.status === 404) {
+      throw Error(`${spec.name} model "${cloudModel}" not found. Try ${spec.defaultModel} in Settings.`);
+    }
+    const e = Error(`${spec.name} error (${res.status}): ${String(msg).slice(0, 140)}`);
+    e.retryable = res.status === 429 || res.status >= 500;
+    e.offline = e.retryable;
+    throw e;
+  }
+
+  if (json) {
+    const data = await res.json();
+    const raw = extractText(data.choices?.[0]?.message?.content);
+    return parseJson(raw);
+  }
+
+  let output = "";
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for await (const chunk of res.body) {
+    buffer += decoder.decode(chunk, { stream: true });
+    let nl;
+    while ((nl = buffer.indexOf("\n")) >= 0) {
+      const line = buffer.slice(0, nl).trim();
+      buffer = buffer.slice(nl + 1);
+      if (!line || !line.startsWith("data:")) continue;
+      const payload = line.slice(5).trim();
+      if (!payload || payload === "[DONE]") continue;
+      let part;
+      try {
+        part = JSON.parse(payload);
+      } catch {
+        continue;
+      }
+      const delta = extractText(part.choices?.[0]?.delta?.content);
+      if (delta) {
+        output += delta;
+        const shown = redact(clean(output)).text;
+        if (shown) onToken?.(shown);
+      }
+    }
+  }
+  const final = redact(clean(output)).text;
+  if (!final) throw Error("No answer. Try a tighter snip.");
+  return final;
+}
+
+async function runOllama(task, text, opts = {}) {
+  const { signal, onToken, json = false } = opts;
   const temperature = STRICT_TASKS.has(task) ? 0.15 : CREATIVE_TASKS.has(task) ? 0.4 : 0.22;
   const maxTokens =
     task === "columns" || task === "issue" ? 700
     : task === "short" ? 80
     : ["reply", "stitch", "reschedule", "explain", "grounded"].includes(task) ? 180
     : 280;
-  const where = [app, title].filter(Boolean).join(" — ");
   const body = {
-    model,
+    model: config.model,
     stream: !json,
     keep_alive: "30m",
     format: json ? "json" : undefined,
     options: { temperature, repeat_penalty: 1.12, num_ctx: 4096, num_predict: maxTokens },
-    messages: [
-      { role: "system", content: SYSTEM },
-      {
-        role: "user",
-        content:
-          (extra ? extra + "\n\n" : "") +
-          (where ? "Active window: " + where + "\n" : "") +
-          "<capture>\n" + String(text).slice(0, 6000) + "\n</capture>\n\n" +
-          (question ? "User question: " + question + "\n\n" : "") +
-          "Task: " + instruction,
-      },
-    ],
+    messages: buildMessages(task, text, { ...opts, safeCloud: false }),
   };
   let res;
   try {
     res = await fetch(HOST + "/api/chat", { method: "POST", body: JSON.stringify(body), signal });
   } catch (error) {
     if (signal?.aborted) throw error;
-    const e = Error("Local model offline. Start Ollama (free) to unlock this action.");
+    const e = Error("Local model offline. Start Ollama or add a free Gemini/Groq API key in Settings.");
     e.offline = true;
     throw e;
   }
-  if (!res.ok) throw Error(res.status === 404 ? `Run: ollama pull ${model}` : "Local model error " + res.status);
+  if (!res.ok) throw Error(res.status === 404 ? `Run: ollama pull ${config.model}` : "Local model error " + res.status);
   let output = "";
   if (json) {
     output = (await res.json()).message?.content || "";
@@ -173,7 +356,8 @@ async function run(task, text, { signal, onToken, language, question, json = fal
       const part = JSON.parse(line);
       if (part.message?.content) {
         output += part.message.content;
-        onToken?.(redact(clean(output)).text);
+        const shown = redact(clean(output)).text;
+        if (shown) onToken?.(shown);
       }
     }
   }
@@ -182,4 +366,38 @@ async function run(task, text, { signal, onToken, language, question, json = fal
   return final;
 }
 
-module.exports = { run, warm, status, setModel, TASKS, clean, get model() { return model; } };
+async function run(task, text, opts = {}) {
+  if (!TASKS[task]) throw Error("Unknown task " + task);
+  if (isCloud()) {
+    try {
+      return await runCloud(task, text, opts);
+    } catch (error) {
+      if (opts.signal?.aborted) throw error;
+      if (error.retryable || error.noKey) {
+        try {
+          return await runOllama(task, text, opts);
+        } catch {
+          throw error;
+        }
+      }
+      throw error;
+    }
+  }
+  return runOllama(task, text, opts);
+}
+
+module.exports = {
+  run,
+  warm,
+  status,
+  setModel,
+  configure,
+  activeKey,
+  isCloud,
+  PROVIDERS,
+  TASKS,
+  clean,
+  get model() { return config.model; },
+  get provider() { return config.provider; },
+  get cloudModel() { return config.cloudModel; },
+};

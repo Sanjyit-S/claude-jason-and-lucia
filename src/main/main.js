@@ -317,7 +317,7 @@ async function handle(event, message = {}) {
 // ------------------------------------------------------------------ lifecycle
 async function start() {
   store = new Store(app.getPath("userData"), safeStorage);
-  llm.setModel(store.settings.model);
+  llm.configure(store.settings);
   hud = makeWindow("hud", { width: HUD_WIDTH, height: hudHeight });
   hud.on("closed", () => (hud = null));
   startWorker();

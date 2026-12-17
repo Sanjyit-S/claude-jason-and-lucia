@@ -218,7 +218,7 @@ const views = {
   working(v) {
     const card = el(section, "div", "", "card");
     if (v.text) rich(card, v.text, true);
-    else status(card, "Thinking locally…");
+    else status(card, v.engineLabel && v.engineLabel !== "locally" ? `Thinking via ${v.engineLabel}…` : "Thinking locally…");
   },
   result(v) {
     const card = el(section, "div", "", "card" + (v.mono ? " mono" : ""));
@@ -533,13 +533,47 @@ function drawSettings(v) {
   el(cap, "div", "Password managers, banking, wallets and private windows are always skipped.", "note wide");
   const paused = check(cap, "Pause capture", s.paused);
 
-  const brain = group(prefs, "Local reasoning");
-  const model = input(brain, "Ollama model", "model", s.model || "llama3.2:3b", "text", true);
-  const health = el(brain, "div", "Checking local engines…", "note wide");
+  const brain = group(prefs, "AI reasoning (Cloud + Local)", v.open === "brain");
+  const PROVIDER_META = {
+    gemini: { label: "Google Gemini API (Free — recommended)", model: "gemini-3.8-flash", hint: "Free key (no card): aistudio.google.com · Models: gemini-3.8-flash, gemini-3.6-flash" },
+    groq: { label: "Groq Cloud (Free · 500 tok/s)", model: "openai/gpt-oss-120b", hint: "Free key (no card): console.groq.com · Models: openai/gpt-oss-120b, qwen/qwen3.8-27b" },
+    openrouter: { label: "OpenRouter (Free models)", model: "google/gemma-4-31b-it:free", hint: "Free key: openrouter.ai/keys · Model: google/gemma-4-31b-it:free" },
+    ollama: { label: "Local Ollama (100% offline)", model: "llama3.2:3b", hint: "Runs offline on your GPU. Switch to Gemini or Groq for full-size speed on 4 GB GPUs." },
+  };
+  const provider = select(brain, "Reasoning provider", ["gemini", "groq", "openrouter", "ollama"], s.llmProvider || "ollama", (x) => PROVIDER_META[x].label);
+  provider.parentElement.classList.add("wide");
+  const llmKey = input(brain, "Cloud API key (Gemini / Groq / OpenRouter)", "llmKey", "", "password", true);
+  llmKey.placeholder = s.llmKeyConfigured ? "Saved (encrypted) — leave blank to keep" : "Paste free key (AIza... or gsk_...)";
+  const cloudModel = input(brain, "Cloud model", "cloudModel", s.cloudModel || PROVIDER_META[s.llmProvider || "gemini"]?.model || "gemini-3.8-flash", "text", true);
+  const model = input(brain, "Local Ollama model (offline fallback)", "model", s.model || "llama3.2:3b", "text", true);
+  const brainHint = el(brain, "div", PROVIDER_META[provider.value].hint + " · Secrets & PII are redacted locally before any cloud call.", "note wide");
+  const syncBrain = () => {
+    const cloud = provider.value !== "ollama";
+    llmKey.parentElement.hidden = !cloud;
+    cloudModel.parentElement.hidden = !cloud;
+    brainHint.textContent = PROVIDER_META[provider.value].hint + (cloud ? " · Secrets & PII are redacted locally before leaving your PC." : "");
+  };
+  provider.onchange = () => {
+    if (provider.value !== "ollama") cloudModel.value = PROVIDER_META[provider.value].model;
+    syncBrain();
+  };
+  llmKey.addEventListener("input", () => {
+    const vKey = llmKey.value.trim();
+    if (provider.value === "ollama") {
+      if (vKey.startsWith("AIza")) { provider.value = "gemini"; cloudModel.value = PROVIDER_META.gemini.model; syncBrain(); }
+      else if (vKey.startsWith("gsk_")) { provider.value = "groq"; cloudModel.value = PROVIDER_META.groq.model; syncBrain(); }
+      else if (vKey.startsWith("sk-or-")) { provider.value = "openrouter"; cloudModel.value = PROVIDER_META.openrouter.model; syncBrain(); }
+    }
+  });
+  syncBrain();
+  const health = el(brain, "div", "Checking engines…", "note wide");
   send({ type: "status" }).then((st) => {
     if (!st) return;
+    const llmLine = st.llm?.cloud
+      ? (st.llm.cloudConfigured ? `${st.llm.providerName} (${st.llm.cloudModel}) ready` : `${st.llm.providerName} key missing`) + (st.llm.online ? " · Ollama fallback ready" : "")
+      : st.llm?.online ? (st.llm.ready ? "Ollama ready" : "Ollama on, model missing") : "Ollama offline";
     health.textContent = [
-      st.llm?.online ? (st.llm.ready ? "Ollama ready" : "Ollama on, model missing") : "Ollama offline",
+      llmLine,
       st.voice ? "Voice ready" : "Voice loading",
       st.ears ? "Whisper ready" : "Whisper loading",
       st.gpu ? "GPU OCR ready" : "GPU OCR warming",
@@ -591,6 +625,9 @@ function drawSettings(v) {
         holdMs: +hold.value,
         block: block.value.split(",").map((x) => x.trim()).filter(Boolean),
         paused: paused.checked,
+        llmProvider: provider.value,
+        llmKey: llmKey.value.trim(),
+        cloudModel: cloudModel.value.trim() || PROVIDER_META[provider.value]?.model || "gemini-3.8-flash",
         model: model.value.trim() || "llama3.2:3b",
         profile: Object.fromEntries(Object.entries(prof).map(([k, n]) => [k, n.value.trim()])),
         composioKey: key.value.trim(),

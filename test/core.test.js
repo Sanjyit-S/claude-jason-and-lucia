@@ -431,3 +431,64 @@ test("captureActive, listenFromButton, and snip always target the current screen
   const lastCap = calls.filter((c) => c.op === "capture").pop();
   assert.equal(lastCap.req.handle, null);
 });
+
+test("hybrid cloud LLM streams from Gemini/Groq, redacts secrets locally first, strips <think>, and falls back on 429", async () => {
+  const originalFetch = global.fetch;
+  const sentBodies = [];
+  const sseChunks = [
+    'data: {"choices":[{"delta":{"content":"<think>internal</think>Sounds "}}]}\n\n',
+    'data: {"choices":[{"delta":{"content":"good, see you at 4!"}}]}\n\n',
+    'data: [DONE]\n\n',
+  ];
+  const makeStream = (chunks) =>
+    new ReadableStream({
+      start(controller) {
+        for (const c of chunks) controller.enqueue(new TextEncoder().encode(c));
+        controller.close();
+      },
+    });
+  try {
+    // 1) Cloud streaming + defense-in-depth local redaction + <think> stripping
+    llm.configure({ llmProvider: "gemini", llmKey: "AIzaTestKey1234567890", cloudModel: "gemini-3.8-flash", model: "llama3.2:3b" });
+    global.fetch = async (url, init) => {
+      sentBodies.push({ url, headers: init.headers, body: JSON.parse(init.body) });
+      return { ok: true, status: 200, body: makeStream(sseChunks) };
+    };
+    const tokens = [];
+    const ans = await llm.run("reply", 'Hey, api_key = "sk-proj-secret1234567890" can we meet at 4?', {
+      app: "WhatsApp",
+      title: "Maya",
+      onToken: (t) => tokens.push(t),
+    });
+    assert.equal(ans, "Sounds good, see you at 4!");
+    assert.ok(tokens.length >= 1);
+    assert.match(sentBodies[0].url, /generativelanguage\.googleapis\.com\/v1beta\/openai\/chat\/completions$/);
+    assert.equal(sentBodies[0].headers.authorization, "Bearer AIzaTestKey1234567890");
+    assert.doesNotMatch(JSON.stringify(sentBodies[0].body), /sk-proj-secret1234567890/, "never sends unredacted secret to cloud");
+
+    // 2) Cloud 429 falls back automatically to local Ollama
+    let callIdx = 0;
+    global.fetch = async (url) => {
+      callIdx++;
+      if (callIdx === 1) {
+        assert.match(url, /generativelanguage\.googleapis\.com/);
+        return { ok: false, status: 429, json: async () => ({ error: { message: "rate limited" } }) };
+      }
+      assert.match(url, /127\.0\.0\.1:11434\/api\/chat/);
+      return {
+        ok: true,
+        status: 200,
+        body: makeStream(['{"message":{"content":"Fallback reply works."}}\n']),
+      };
+    };
+    const fb = await llm.run("short", "Hey you free?");
+    assert.equal(fb, "Fallback reply works.");
+
+    // 3) Bad API key (401) surfaces clear actionable error instead of silently hiding it
+    global.fetch = async () => ({ ok: false, status: 401, json: async () => ({ error: { message: "bad key" } }) });
+    await assert.rejects(() => llm.run("short", "Hey"), /API key rejected \(401\)/);
+  } finally {
+    global.fetch = originalFetch;
+    llm.configure({ llmProvider: "ollama", llmKey: "", cloudModel: "gemini-3.8-flash", model: "llama3.2:3b" });
+  }
+});

@@ -333,7 +333,8 @@ class Agent {
 
   async think(action, text, options = {}) {
     const signal = this.controller.signal;
-    this.ui.show({ mode: "working", action, title: options.title || ACTIONS[action] || action, text: options.preface || "", item: this.view() });
+    const engineLabel = llm.isCloud() && llm.activeKey() ? llm.PROVIDERS[llm.provider]?.name || "Cloud" : "locally";
+    this.ui.show({ mode: "working", action, title: options.title || ACTIONS[action] || action, text: options.preface || "", engineLabel, item: this.view() });
     let last = 0;
     const answer = await llm.run(options.task || action, text, {
       signal,
@@ -662,15 +663,24 @@ class Agent {
   }
 
   publicSettings() {
-    const { composioKey, ...rest } = this.settings;
-    return { ...rest, composioConfigured: !!(composioKey || process.env.COMPOSIO_API_KEY), voices: ["Lucía", "Isabel", "Elena"], model: llm.model };
+    const { composioKey, llmKey, ...rest } = this.settings;
+    return {
+      ...rest,
+      composioConfigured: !!(composioKey || process.env.COMPOSIO_API_KEY),
+      llmKeyConfigured: !!(llmKey || llm.activeKey(this.settings.llmProvider)),
+      voices: ["Lucía", "Isabel", "Elena"],
+      model: llm.model,
+      llmProvider: llm.provider,
+      cloudModel: llm.cloudModel,
+    };
   }
 
   saveSettings(next) {
     const clean = { ...next };
     if (!clean.composioKey) delete clean.composioKey;
+    if (!clean.llmKey) delete clean.llmKey;
     this.store.update(clean);
-    llm.setModel(this.settings.model);
+    llm.configure(this.settings);
   }
 }
 
