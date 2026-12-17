@@ -19,9 +19,16 @@ public static class Desktop {
     [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr window, IntPtr dc, int flags);
     [DllImport("user32.dll")] static extern short GetAsyncKeyState(int code);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, System.Text.StringBuilder text, int max);
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out Bounds value, int size);
 
     struct Bounds { public int left, top, right, bottom; }
+
+    public static string Title(IntPtr window) {
+        var sb = new System.Text.StringBuilder(512);
+        int len = GetWindowText(window, sb, sb.Capacity);
+        return len > 0 ? sb.ToString() : "";
+    }
 
     // Visible frame (without the invisible resize border Windows 10/11 adds).
     public static Rectangle Rect(IntPtr window) {

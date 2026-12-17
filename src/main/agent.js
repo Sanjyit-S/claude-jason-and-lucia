@@ -187,6 +187,38 @@ class Agent {
     return item;
   }
 
+  linkedContext(item) {
+    if (!item?.link?.id) return "";
+    const earlier = this.store.items.find((i) => i.id === item.link.id);
+    if (!earlier || earlier.id === item.id) return "";
+    return `Related earlier capture from ${earlier.app}${earlier.title ? " (" + earlier.title + ")" : ""} (${earlier.label || earlier.type}):\n${String(earlier.text || "").slice(0, 1400)}`;
+  }
+
+  recentContext(item, { maxItems = 5, maxChars = 2600 } = {}) {
+    const now = Date.now();
+    const picked = [];
+    const seen = new Set(item ? [item.id] : []);
+    const add = (p) => {
+      if (!p || seen.has(p.id) || now - p.time > 30 * 60000) return;
+      seen.add(p.id);
+      picked.push(p);
+    };
+    if (item?.link?.id) add(this.store.items.find((i) => i.id === item.link.id));
+    for (const p of this.store.items) {
+      if (picked.length >= maxItems) break;
+      add(p);
+    }
+    if (!picked.length) return "";
+    const budget = Math.max(300, Math.floor(maxChars / picked.length));
+    const blocks = picked.map((p) => {
+      const mins = Math.max(0, Math.round((now - p.time) / 60000));
+      const when = mins < 1 ? "just now" : `${mins} min ago`;
+      const header = `[${when} · ${p.app}${p.title ? " — " + p.title : ""} · ${p.label || p.type}]`;
+      return `${header}\n${String(p.text || "").slice(0, budget)}`;
+    });
+    return `<recent_captures>\n${blocks.join("\n\n")}\n</recent_captures>`;
+  }
+
   view(item = this.current) {
     if (!item) return null;
     return {
@@ -283,8 +315,10 @@ class Agent {
           return await this.showCapture();
         case "history":
           return await this.history(options.query || "");
-        case "graph":
-          return await this.ui.show({ mode: "graph", ...graph(this.store.items.filter((i) => i.time >= this.session - 3 * 3600000)) });
+        case "graph": {
+          const recent = this.store.items.filter((i) => i.time >= this.session - 3 * 3600000);
+          return await this.ui.show({ mode: "graph", ...graph(recent.length >= 2 ? recent : this.store.items.slice(0, 14)) });
+        }
         case "activity":
           return await this.activity();
         case "settings":
@@ -320,7 +354,8 @@ class Agent {
           // Instant local summary first; when the fast path knows the fix, show it instead of asking the model for code.
           const known = local.code || local.terminal;
           const fix = local.terminal ? "```\n" + local.terminal.command + "\n```" : local.code ? "```\n" + local.code.code + "\n```" : "";
-          const extra = known ? "A verified fix is already shown below your answer, so do not include a code block." : "";
+          const linked = this.linkedContext(item);
+          const extra = [known ? "A verified fix is already shown below your answer, so do not include a code block." : "", linked].filter(Boolean).join("\n\n");
           let full = await this.think("diagnose", text, { preface: local.summary, extra }).catch((e) => (e.offline ? local.summary + "\n\n(Local model offline — showing the instant local diagnosis.)" : Promise.reject(e)));
           if (fix) full += "\n\n" + fix;
           return await this.output("diagnose", full, { command: local.terminal?.command, code: local.code?.code, spoken: firstSentence(local.summary) });
@@ -383,8 +418,15 @@ class Agent {
           return await this.output("fields", await this.think("fields", text).catch((e) => (e.offline ? (item.facts.fields || []).join("\n") : Promise.reject(e))));
         case "stitch": {
           const earlier = this.store.items.find((i) => i.id === item.link?.id);
-          const context = earlier ? `Earlier error captured in ${earlier.app}:\n${earlier.text.slice(-3500)}\n\nCurrent thread:` : "";
-          return await this.output("stitch", await this.think("stitch", text, { extra: context }));
+          const local = earlier?.type === "STACK_TRACE" ? diagnosis(earlier.facts || {}, earlier.text || "") : null;
+          const diagNote = local ? `\nDetected diagnosis: ${local.summary}${local.code ? "\nSuggested fix:\n" + local.code.code : local.terminal ? "\nSuggested fix: " + local.terminal.command : ""}` : "";
+          const context = earlier ? `Earlier error captured in ${earlier.app}${earlier.title ? " (" + earlier.title + ")" : ""}:${diagNote}\n${earlier.text.slice(-3000)}\n\nCurrent thread:` : "";
+          const out = await this.think("stitch", text, { extra: context }).catch((e) => {
+            if (!e.offline || !local) throw e;
+            const fixLine = local.terminal ? `Fix: \`${local.terminal.command}\`` : local.code ? `Fix:\n\`\`\`\n${local.code.code}\n\`\`\`` : "";
+            return `Looks like the issue is ${local.summary.replace(/\n/g, " — ")}.${fixLine ? "\n" + fixLine : ""}`;
+          });
+          return await this.output("stitch", out);
         }
         case "csv":
         case "json": {
@@ -420,7 +462,7 @@ class Agent {
         case "read":
           return await this.say(this.result?.text || text, true);
         case "ask":
-          return await this.output("ask", await this.think("ask", text, { question: options.question, title: options.question }), { title: options.question });
+          return await this.output("ask", await this.think("ask", text, { question: options.question, title: options.question, extra: this.recentContext(item) }), { title: options.question });
         default: {
           if (TWEAKS.has(action)) {
             const base = this.result?.text || text;
@@ -428,7 +470,8 @@ class Agent {
             return await this.output(action, await this.think(action, base, { language: options.language || "Telugu", title }), { title });
           }
           if (!llm.TASKS[action]) throw Error("Unknown action.");
-          return await this.output(action, await this.think(action, text));
+          const extra = ["reply", "short", "review", "explain"].includes(action) ? this.linkedContext(item) : "";
+          return await this.output(action, await this.think(action, text, { extra }));
         }
       }
     } catch (error) {

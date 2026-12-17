@@ -35,7 +35,16 @@ class Store {
     try {
       if (fs.existsSync(this.file)) {
         const raw = fs.readFileSync(this.file);
-        const json = crypto.isEncryptionAvailable() ? crypto.decryptString(raw) : raw.toString("utf8");
+        let json;
+        if (crypto.isEncryptionAvailable()) {
+          try {
+            json = crypto.decryptString(raw);
+          } catch {
+            json = raw.toString("utf8");
+          }
+        } else {
+          json = raw.toString("utf8");
+        }
         const data = JSON.parse(json);
         this.db = { items: data.items || [], audit: data.audit || [], settings: { ...DEFAULTS, ...(data.settings || {}) } };
       }
@@ -60,6 +69,7 @@ class Store {
     clearTimeout(this.timer);
     const write = () => {
       try {
+        fs.mkdirSync(path.dirname(this.file), { recursive: true });
         const json = JSON.stringify(this.db);
         const data = this.crypto.isEncryptionAvailable() ? this.crypto.encryptString(json) : Buffer.from(json);
         const tmp = this.file + ".tmp";
@@ -78,9 +88,21 @@ class Store {
     else this.timer = setTimeout(write, 150);
   }
   addItem(item) {
-    this.db.items.unshift(item);
-    this.db.items = this.db.items.slice(0, 1500);
-    this.save();
+    const top = this.db.items[0];
+    const sameScreen =
+      top &&
+      item.time - top.time < 120000 &&
+      top.app === item.app &&
+      (top.title || "") === (item.title || "") &&
+      !!top.area === !!item.area &&
+      top.text === item.text;
+    if (sameScreen) {
+      this.db.items[0] = { ...item, id: top.id };
+    } else {
+      this.db.items.unshift(item);
+      this.db.items = this.db.items.slice(0, 1500);
+    }
+    this.save(true);
   }
   log(action, detail = "", undo = null) {
     const entry = { id: randomUUID(), time: Date.now(), action, detail: String(detail).slice(0, 300), undo };

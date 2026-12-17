@@ -241,3 +241,64 @@ test("fast-path patch works from recovered OCR facts", () => {
   assert.match(d.summary, /KeyError in cart\.py, line 24/);
   assert.match(d.code.code, /item\.get\("price"\)/);
 });
+
+test("cross-window stitcher ignores repeated same-window captures and matches stemmed concepts", () => {
+  const now = Date.now();
+  const prev = [
+    { id: "s1", time: now - 10000, app: "chrome", title: "Slack | #deploy", type: "MESSAGE", text: "deploying checkout service" },
+    { id: "s2", time: now - 20000, app: "chrome", title: "Slack | #deploy", type: "MESSAGE", text: "deploying checkout service" },
+    { id: "s3", time: now - 30000, app: "chrome", title: "Slack | #deploy", type: "MESSAGE", text: "deploying checkout service" },
+    { id: "s4", time: now - 40000, app: "chrome", title: "Slack | #deploy", type: "MESSAGE", text: "deploying checkout service" },
+    { id: "s5", time: now - 50000, app: "chrome", title: "Slack | #deploy", type: "MESSAGE", text: "deploying checkout service" },
+    { id: "crash", time: now - 90000, app: "Code", title: "cart.py", type: "STACK_TRACE", text: TRACE, facts: { error: "KeyError", file: "cart.py" } },
+  ];
+  const r = route("Hey team, checkout is failing again. Any update?\nReply", "chrome", prev, "Slack | #deploy", now);
+  assert.equal(r.chips[0].id, "stitch");
+  assert.equal(r.link.id, "crash");
+
+  const doc = { id: "d1", time: now - 60000, app: "chrome", title: "Stripe Checkout Docs", type: "ARTICLE", text: "Configure checkout webhooks and pricing tiers." };
+  const note = route("Checking checkout webhook pricing config", "Code", [doc], "payments.js", now);
+  assert.ok(note.link, "links related captures via stemmed concepts");
+  assert.equal(note.link.id, "d1");
+});
+
+test("concept graph preserves explicit stitch links and search handles bare type/short terms", () => {
+  const g = graph([
+    { id: "m1", app: "slack", type: "MESSAGE", text: "Hey team, checkout is failing right now", link: { id: "c1", error: "KeyError" } },
+    { id: "c1", app: "Code", type: "STACK_TRACE", text: TRACE, facts: { error: "KeyError", file: "cart.py" } },
+  ]);
+  assert.ok(g.edges.some((e) => [e.a, e.b].sort().join() === "c1,m1" && e.label === "KeyError"));
+
+  const now = Date.now();
+  const items = [
+    { id: "t1", time: now - 60000, app: "chrome", title: "Pricing", type: "TABLE", label: "table", text: "Plan\tPrice\nPro\t$20" },
+    { id: "a1", time: now - 30000, app: "chrome", title: "News", type: "ARTICLE", label: "dense article", text: "Local weather forecast sunny" },
+  ];
+  const hits = search(items, "table", now);
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].id, "t1");
+  assert.equal(hits[0].title, "Pricing");
+});
+
+test("store persists immediately and deduplicates identical back-to-back captures", () => {
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const path = require("node:path");
+  const { Store } = require("../src/main/store");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lucia-store-"));
+  const fakeCrypto = { isEncryptionAvailable: () => false };
+  try {
+    const s1 = new Store(dir, fakeCrypto);
+    const now = Date.now();
+    s1.addItem({ id: "1", time: now, app: "Code", title: "app.js", area: false, text: "console.log(1)" });
+    s1.addItem({ id: "2", time: now + 5000, app: "Code", title: "app.js", area: false, text: "console.log(1)" });
+    s1.addItem({ id: "3", time: now + 8000, app: "chrome", title: "Docs", area: false, text: "API docs" });
+    assert.equal(s1.items.length, 2);
+    const s2 = new Store(dir, fakeCrypto);
+    assert.equal(s2.items.length, 2);
+    assert.equal(s2.items[0].id, "3");
+    assert.equal(s2.items[1].id, "1");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -2,7 +2,7 @@
 // Autonomous context routing: classify the screen, pull out the facts that matter and
 // pick three one-click actions. Everything here is local and takes well under 5 ms.
 const { meeting } = require("./meeting");
-const { concepts } = require("./memory");
+const { concepts, stem } = require("./memory");
 
 const ACTIONS = {
   diagnose: "Diagnose & fix",
@@ -174,14 +174,24 @@ function facts(type, text, extra) {
   return out;
 }
 
-// Cross-window context stitcher: looks back over the last five captures.
+// Cross-window context stitcher: looks back over the last five distinct other-window captures.
 // Links the new capture to one of the last five from a different window (app + title):
 // a traceback in one Chrome tab and Gmail in another are different windows of one process.
 function stitch(type, app, text, previous, now = Date.now(), title = "") {
-  const recent = previous.filter((p) => p && now - p.time < 10 * 60000).slice(0, 5);
   const elsewhere = (p) => p.app !== app || (p.title || "") !== title;
+  const recentOther = [];
+  const seenWin = new Set();
+  for (const p of previous || []) {
+    if (!p || now - p.time >= 15 * 60000 || !elsewhere(p)) continue;
+    const key = `${p.app}|${p.title || ""}|${p.type}`;
+    if (seenWin.has(key)) continue;
+    seenWin.add(key);
+    recentOther.push(p);
+    if (recentOther.length >= 5) break;
+  }
+  const within10m = recentOther.filter((p) => now - p.time < 10 * 60000);
   if (["MESSAGE", "TEXT", "ARTICLE"].includes(type)) {
-    const trace = recent.find((p) => p.type === "STACK_TRACE" && elsewhere(p));
+    const trace = within10m.find((p) => p.type === "STACK_TRACE");
     if (trace) {
       const error = trace.facts?.error || "error";
       return {
@@ -194,14 +204,39 @@ function stitch(type, app, text, previous, now = Date.now(), title = "") {
     }
   }
   if (type === "MEETING") {
-    const thread = recent.find((p) => p.type === "MESSAGE" && elsewhere(p));
+    const thread = within10m.find((p) => p.type === "MESSAGE");
     if (thread) return { id: thread.id, banner: `Linked to the ${thread.app} thread you captured`, from: thread.app };
   }
-  const mine = new Set(concepts(text).filter((t) => t.length > 4));
-  for (const p of recent) {
-    if (!elsewhere(p)) continue;
-    const shared = concepts(p.text || "").filter((t) => t.length > 4 && mine.has(t));
-    if (shared.length >= 4) return { id: p.id, banner: `Related to your ${p.app} capture · ${shared.slice(0, 3).join(", ")}`, from: p.app };
+  const mine = new Map();
+  for (const t of concepts(`${title} ${text}`).filter((w) => w.length >= 4)) {
+    const st = stem(t);
+    if (!mine.has(st)) mine.set(st, t);
+  }
+  let best = null;
+  for (const p of recentOther) {
+    const pText = `${p.title || ""} ${p.facts?.error || ""} ${p.facts?.file || ""} ${p.text || ""}`;
+    const shared = [];
+    const used = new Set();
+    for (const t of concepts(pText).filter((w) => w.length >= 4)) {
+      const st = stem(t);
+      if (mine.has(st) && !used.has(st)) {
+        used.add(st);
+        shared.push(mine.get(st));
+      }
+    }
+    shared.sort((a, b) => b.length - a.length);
+    const strong = shared.length >= 2 || (shared[0] && shared[0].length >= 7);
+    if (strong && (!best || shared.length > best.shared.length)) {
+      best = { p, shared };
+    }
+  }
+  if (best) {
+    return {
+      id: best.p.id,
+      banner: `Related to your ${best.p.app} capture · ${best.shared.slice(0, 3).join(", ")}`,
+      from: best.p.app,
+      minutes: Math.max(0, Math.round((now - best.p.time) / 60000)),
+    };
   }
   return null;
 }

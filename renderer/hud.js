@@ -274,7 +274,7 @@ const views = {
       for (const it of items) {
         const row = btn(list, "", () => act("open", { id: it.id }), "item");
         const when = el(row, "div", "", "when");
-        el(when, "span", `${it.app} · ${it.label || it.type}`);
+        const head = it.title ? `${it.app} · ${it.title.slice(0, 38)}` : `${it.app} · ${it.label || it.type}`; el(when, "span", head);
         el(when, "span", ago(it.time));
         const snip = el(row, "div", "", "snip");
         const re = it.hits?.length ? new RegExp(`(${it.hits.map((h) => h.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi") : null;

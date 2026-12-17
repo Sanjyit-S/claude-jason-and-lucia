@@ -112,7 +112,8 @@ function Get-Target($request) {
     $name = $process.ProcessName
     if ($FixturePid -and $processId -ne $FixturePid) { throw 'Wrong test fixture.' }
     $title = ''
-    try { $title = [Windows.Automation.AutomationElement]::FromHandle($handle).Current.Name } catch {}
+    try { $title = [Desktop]::Title($handle) } catch {}
+    if (!$title) { try { $title = [Windows.Automation.AutomationElement]::FromHandle($handle).Current.Name } catch {} }
     $identity = "$name $title"
     $page = ''
     if ($name -match $script:browsers) { try { $page = [Desktop]::BrowserInfo($handle) } catch {} }

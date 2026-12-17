@@ -25,7 +25,7 @@ const TASKS = {
   notes: "Make three revision questions with one-line answers, formatted 'Q: … / A: …'.",
   review: "Review this code in three short bullets: correctness risks, readability, one concrete improvement.",
   fields: "List the form fields visible, one per line, marking required ones with *.",
-  ask: "Answer the user's question using the captured screen as context. If the screen does not contain the answer, say what you would need.",
+  ask: "Answer the user's question using the captured screen and any recent captures provided as context. If neither contains the answer, say what you would need.",
   translate: "Translate the text into {language}. Output only the translation.",
   shorter: "Rewrite the text to about half the length, keeping meaning, tone and language. Output only the rewrite.",
   longer: "Rewrite the text with a little more detail, same tone. Output only the rewrite.",
